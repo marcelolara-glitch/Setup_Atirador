@@ -29,8 +29,9 @@ ISOLAMENTO. Um setup que estoure vira uma LINHA DE ERRO no lugar do bloco dele.
 Sumir em silêncio seria pior do que não ter relatório: a mensagem chegaria
 completa e menor, e ninguém notaria.
 
-DOIS relatórios, não um. :func:`build_report` é o QUADRO — tudo o que existe,
-uma vez por dia. :func:`build_delta` é o que MUDOU desde a última janela
+DOIS relatórios, não um. :func:`build_report` é o QUADRO — as fichas ligadas
+(:data:`v10.registro.ATIVOS`), uma vez por dia; ficha com `banca_usdt` sai na
+mesma régua de seções do delta, com a janela das últimas 24h. :func:`build_delta` é o que MUDOU desde a última janela
 reportada, a cada 4h. O quadro responde "onde estamos"; o delta responde "o que
 aconteceu". Um não substitui o outro, e por isso o delta usa bps E USDT (a
 unidade em que um trade individual se lê) enquanto o quadro usa USDT e % (a
@@ -51,11 +52,15 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from shadow.vigia import _utc_date_of_ms
 from v10.runner import _bar_ms
 from v10.schema import TABELA
+
+# Fuso das MENSAGENS (não do cron, que segue em UTC). Offset fixo: o Brasil não
+# tem horário de verão desde 2019, e assim a VM não depende de `tzdata`.
+BRT = timezone(timedelta(hours=-3), "BRT")
 
 __all__ = ["JANELA_PADRAO_MS", "LIMITE_TELEGRAM", "NOCIONAL_USDT", "RECENTES",
            "NOME_EXIBICAO", "bloco", "bloco_carteira", "bloco_delta", "build_delta",
@@ -209,21 +214,34 @@ def bloco(conn, spec, now: datetime) -> str:
 
 
 def build_report(conn, now: datetime, specs=None) -> str:
-    """Um bloco por setup, na ordem do REGISTRO. NÃO levanta.
+    """Quadro diário: um bloco por ficha LIGADA. NÃO levanta.
 
     `specs` é injetável (lista ou o próprio dict do registro) para que o teste
-    não precise do registro real; o default é o REGISTRO, importado tarde para
-    que quem só quer o formatador não arraste os detectores junto.
+    não precise do registro real; o default é :data:`v10.registro.ATIVOS`
+    (mesma régua do :func:`build_delta`), importado tarde para que quem só quer
+    o formatador não arraste os detectores junto. Ficha desligada não entra: o
+    histórico dela ficaria com "abertas" que ninguém mais administra.
+
+    Ficha com ``exit_params["banca_usdt"]`` sai no formato por SEÇÕES
+    (:func:`bloco_carteira`) sobre a janela ``(now-24h, now]``, sem
+    `falhas`/`guarda` (impressos `n/d`); as demais seguem no :func:`bloco`.
     """
     if specs is None:
-        from v10.registro import REGISTRO
-        specs = REGISTRO
+        from v10.registro import ATIVOS
+        specs = ATIVOS
     if isinstance(specs, dict):
         specs = list(specs.values())
+    ate_ms = int(now.astimezone(timezone.utc).timestamp() * 1000)
+    desde_ms = ate_ms - 24 * 3_600_000
     partes = []
     for spec in specs:
         sid = getattr(spec, "setup_id", "?")
         try:
+            if "banca_usdt" in (getattr(spec, "exit_params", None) or {}):
+                partes.append(f"📋 <b>[V10] quadro diário</b> "
+                              f"{_data_janela(desde_ms, ate_ms)}\n"
+                              + bloco_carteira(conn, spec, desde_ms, ate_ms))
+                continue
             partes.append(bloco(conn, spec, now))
         except Exception as e:                    # isolamento: erro visível
             partes.append(f"🧭 <b>[V10] {sid}</b>\n"
@@ -509,11 +527,11 @@ def rebaixamento(bancas, inicial) -> tuple:
 
 
 def _data_janela(desde_ms, ate_ms) -> str:
-    """`14/11 08:00 → 12:00 UTC`; a data do fim só sai se mudar de dia."""
-    d = datetime.fromtimestamp(int(desde_ms) / 1000, timezone.utc)
-    a = datetime.fromtimestamp(int(ate_ms) / 1000, timezone.utc)
+    """`14/11 05:00 → 09:00 BRT`; a data do fim só sai se mudar de dia (em BRT)."""
+    d = datetime.fromtimestamp(int(desde_ms) / 1000, BRT)
+    a = datetime.fromtimestamp(int(ate_ms) / 1000, BRT)
     fim = a.strftime("%H:%M") if a.date() == d.date() else a.strftime("%d/%m %H:%M")
-    return f"{d.strftime('%d/%m %H:%M')} → {fim} UTC"
+    return f"{d.strftime('%d/%m %H:%M')} → {fim} BRT"
 
 
 def _secao(titulo: str) -> str:
@@ -623,7 +641,7 @@ def build_delta(conn, specs, desde_ms, ate_ms, coleta=None, venue=None,
 
     `specs` default é :data:`v10.registro.ATIVOS`, não o REGISTRO inteiro: uma
     ficha desligada reportaria zeros a cada 4h e daria a impressão de estar
-    sendo observada. Ela aparece no quadro diário, onde o aviso dela sai junto.
+    sendo observada. O quadro diário (:func:`build_report`) usa a mesma régua.
 
     `coleta` é ``{setup_id: [símbolos que falharam]}``, montado por
     :func:`v10.runner.main` a partir do que `rodar_todos` devolveu. `None`

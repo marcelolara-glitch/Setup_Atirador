@@ -224,7 +224,7 @@ def test_build_delta_despacha_so_quem_tem_banca(tmp_path):
     txt = relatorio.build_delta(conn, [velha, _spec()], T0, T0 + BAR)
     assert "velha_4h</b> — sem eventos" in txt          # formato antigo
     assert "━━━━━━ CARTEIRA ━━━━━━" in txt               # formato novo
-    assert txt.splitlines()[0].endswith(" UTC")
+    assert txt.splitlines()[0].endswith(" BRT")
 
 
 def test_ficha_desligada_fora_do_delta_padrao(tmp_path):
@@ -269,3 +269,49 @@ def test_runner_grava_carteira_a_cada_passada(tmp_path):
           conn, T0 + 5 * BAR, velas_fn=lambda *a, **k: velas, log=QUIET)
     assert conn.execute("SELECT COUNT(*) FROM carteira_v10 WHERE "
                         "setup_id='sem_banca'").fetchone()[0] == 0
+
+
+# --- quadro diário só da ficha ligada + janela em BRT (28/11/2026) -----------
+def test_quadro_diario_padrao_so_fichas_ligadas(tmp_path):
+    from v10.registro import ATIVOS, REGISTRO
+    desligadas = ("kis_regime_4h", "kis_3489_60t_4h", "donchian_a_4h")
+    assert all(not REGISTRO[s].executar for s in desligadas)
+    assert REGISTRO["kis_3489_final_4h"] in ATIVOS
+    now = datetime(2026, 11, 29, 0, 20, tzinfo=timezone.utc)
+    txt = relatorio.build_report(connect(str(tmp_path / "j.db")), now)
+    for sid in desligadas:
+        assert sid not in txt
+    assert "[V10] quadro diário" in txt
+    assert "KIS 34/89 4h · paper" in txt
+    assert txt.splitlines()[0] == ("📋 <b>[V10] quadro diário</b> "
+                                   "27/11 21:20 → 28/11 21:20 BRT")
+
+
+def _ms(*a):
+    return int(datetime(*a, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def test_janela_em_brt():
+    assert (relatorio._data_janela(_ms(2026, 11, 28, 16, 16), _ms(2026, 11, 28, 20, 16))
+            == "28/11 13:16 → 17:16 BRT")
+    # cruza a meia-noite BRT: a data do fim aparece
+    assert (relatorio._data_janela(_ms(2026, 11, 29, 2, 16), _ms(2026, 11, 29, 6, 16))
+            == "28/11 23:16 → 29/11 03:16 BRT")
+
+
+def test_quadro_diario_janela_de_24h(tmp_path):
+    conn, sp = connect(str(tmp_path / "j.db")), _spec()
+    now = datetime(2026, 11, 29, 0, 20, tzinfo=timezone.utc)
+    ate = int(now.timestamp() * 1000)
+    _linha(conn, sp, "VELHA", "SHORT", status="STOP", exit_ts=ate - 25 * H,
+           bps=-300, entry_ts=ate - 40 * H)
+    conn.commit()
+    txt = relatorio.build_report(conn, now, specs=[sp])
+    assert txt.splitlines()[0].startswith("📋 <b>[V10] quadro diário</b> ")
+    assert "0 trades → +0,00 USDT" in txt               # 25h atrás: fora
+    _linha(conn, sp, "NOVA", "LONG", status="STOP", exit_ts=ate - 23 * H,
+           bps=-100, entry_ts=ate - 30 * H)
+    conn.commit()
+    txt = relatorio.build_report(conn, now, specs=[sp])
+    assert "1 trades → −4,50 USDT" in txt               # 23h atrás: dentro
+    assert "Coleta n/d · guarda n/d" in txt
