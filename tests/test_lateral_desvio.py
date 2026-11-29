@@ -241,23 +241,58 @@ def test_placebo_sinal_preserva_moeda_e_lado_e_reproduz():
     s = ld.Serie(cndl, c4, H4)
     esc = kr.escala("4h")
     jan = (T0, T0 + 10 ** 13)
-    pool = ld.pool_lateral(s, "novo", s.v.n, esc, jan)["NOVO"]
-    assert len(pool) > 40
+    pl = ld.pool_lateral(s, "novo", s.v.n, esc, jan)
+    pL, pS = pl[("NOVO", 21, True)], pl[("NOVO", 21, False)]
+    assert len(pL) > 20 and len(pS) > 20
     cnt = {("A", True): 7, ("A", False): 5, ("B", True): 3}
-    pools = {"A": pool, "B": pool}
+    pools = {("A", True): pL, ("A", False): pS, ("B", True): pL,
+             ("B", False): pS}
     for sd in range(4):
-        sor = ld._sorteio_sinal(pools, cnt, random.Random(sd))
+        sor, rep = ld._sorteio_sinal(pools, cnt, random.Random(sd))
         got = {}
         for sym, i, lg in sor:
             got[(sym, lg)] = got.get((sym, lg), 0) + 1
-            assert i in pool
-        assert got == cnt
+            assert i in (pL if lg else pS)
+        assert got == cnt and rep == 0
     cel = {"nome": "x", "N": 21, "k": 2.0, "S": 2.0, "R": "sai"}
-    a = ld.placebo_sinal({"A": s, "B": s}, pools, cnt, cel,
-                         {"A": s.v.n, "B": s.v.n}, esc)
-    b = ld.placebo_sinal({"A": s, "B": s}, pools, cnt, cel,
-                         {"A": s.v.n, "B": s.v.n}, esc)
-    assert a == b and len(a) == len(ld.SEMENTES) and len(set(a)) > 1
+    args = ({"A": s, "B": s}, pools, cnt, cel, {"A": s.v.n, "B": s.v.n}, esc)
+    a, ra = ld.placebo_sinal(*args)
+    b, rb = ld.placebo_sinal(*args)
+    assert a == b and ra == rb == 0
+    assert len(a) == len(ld.SEMENTES) and len(set(a)) > 1
+
+
+@pytest.mark.parametrize("tf", ["4h", "1h"])
+def test_placebo_sinal_sorteia_do_lado_certo_da_media(tf):
+    """Nenhum LONG sorteado com close >= EMA(N), nenhum SHORT com close <=
+    EMA(N). Mutacao: o pool antigo (sem lado) reprova."""
+    cndl, c4 = _dados(tf, n4=700, seed=6)
+    s = ld.Serie(cndl, c4, ESC[tf]["bar_ms"])
+    pl = ld.pool_lateral(s, "novo", s.v.n, ESC[tf], (T0, T0 + 10 ** 13))
+    for N in ld.NS:
+        pools = {("A", lg): pl.get(("NOVO", N, lg), ()) for lg in (True,
+                                                                   False)}
+        cnt = {("A", True): len(pools[("A", True)]),
+               ("A", False): len(pools[("A", False)])}
+        assert min(cnt.values()) > 5
+        for sd in range(3):
+            sor, rep = ld._sorteio_sinal(pools, cnt, random.Random(sd))
+            assert rep == 0 and len(sor) == sum(cnt.values())
+            for _sym, i, lg in sor:
+                c, e = s.v.c[i], s.ema[N][i]
+                assert (c < e) if lg else (c > e), (N, i, lg)
+
+
+def test_placebo_sinal_repoe_so_onde_o_pool_e_menor():
+    pools = {("A", True): ld.array("q", [10, 11]), ("A", False):
+             ld.array("q", [20, 21, 22, 23])}
+    cnt = {("A", True): 5, ("A", False): 3}
+    sor, rep = ld._sorteio_sinal(pools, cnt, random.Random(1))
+    assert rep == 1
+    lng = [i for _s, i, lg in sor if lg]
+    sht = [i for _s, i, lg in sor if not lg]
+    assert len(lng) == 5 and set(lng) <= {10, 11}
+    assert len(sht) == 3 and len(set(sht)) == 3      # sem reposicao
 
 
 # ---- 5. complementaridade --------------------------------------------------------

@@ -37,7 +37,10 @@
 # a celula tem MAIS trades que o controle = sem placebo (nd). P-sinal =
 # entradas em barras laterais sorteadas (mesma contagem por moeda e lado,
 # mesmo periodo, mesmas saidas da celula), cada uma simulada sozinha (sem a
-# guarda de uma posicao por moeda).
+# guarda de uma posicao por moeda). Lado certo da media (29/11/2026): LONG so
+# sorteia barra com close < EMA(N) da propria barra, SHORT so com close >
+# EMA(N); pool menor que a contagem = reposicao so nesse (moeda, lado),
+# contado em ps_reposicao.
 #
 # REUSO: periodos, escala, janela e leitura = `kis_refino` (`periodo`,
 # `periodos_ativos`, `janela_tf`, `escala`, `le_velas`, `_trade`, `resumo`,
@@ -291,36 +294,47 @@ def contagem(trades: list) -> dict:
     return out
 
 
-def _sorteio_sinal(pools: dict, cnt: dict, rng) -> list:
-    """[(sym, i, long)]: por (sym, lado) em ordem, n barras sorteadas sem
-    reposicao do pool de barras laterais do simbolo."""
-    out = []
+def _sorteio_sinal(pools: dict, cnt: dict, rng) -> tuple:
+    """([(sym, i, long)], n de casos com reposicao): por (sym, lado) em
+    ordem, n barras sorteadas do pool de barras laterais DO LADO certo da
+    media (`pool_lateral`: LONG close < EMA(N), SHORT close > EMA(N)). Sem
+    reposicao; com reposicao so no (sym, lado) cujo pool e menor que a
+    contagem (pool vazio: o caso fica sem sorteio e tambem conta)."""
+    out, rep = [], 0
     for (sym, lg) in sorted(cnt, key=lambda x: (x[0], not x[1])):
-        pool = pools.get(sym, ())
-        out += [(sym, i, lg) for i in rng.sample(pool, cnt[(sym, lg)])]
-    return out
+        pool, n = pools.get((sym, lg), ()), cnt[(sym, lg)]
+        if len(pool) >= n:
+            idx = rng.sample(pool, n)
+        else:
+            rep += 1
+            idx = rng.choices(pool, k=n) if pool else []
+        out += [(sym, i, lg) for i in idx]
+    return out, rep
 
 
 def placebo_sinal(series: dict, pools: dict, cnt: dict, cel: dict, n_of: dict,
-                  esc: dict, sementes=SEMENTES) -> list:
-    """Totais @10 do P-sinal. n_of = {sym: n de velas do modo}."""
-    tots = []
+                  esc: dict, sementes=SEMENTES) -> tuple:
+    """(totais @10 do P-sinal, casos com reposicao). pools = {(sym, long):
+    barras} ja do N da celula; n_of = {sym: n de velas do modo}."""
+    tots, rep = [], 0
     for sd in sementes:
         tot = 0.0
-        for sym, i, lg in _sorteio_sinal(pools, cnt, random.Random(sd)):
+        sor, rep = _sorteio_sinal(pools, cnt, random.Random(sd))
+        for sym, i, lg in sor:
             s = series[sym]
             sg, en, atr = (1.0 if lg else -1.0), s.v.c[i], s.atr[i]
             sim = simula(s.v, i, n_of[sym] - 1, sg, en, atr, cel["S"],
                          s.ema[cel["N"]], s.incl, cel["R"], esc["cap"])
             tot += sim[0][-1][1] * atr / en * 1e4 - kr.COST_BPS - kr.DELTA_10
         tots.append(tot)
-    return tots
+    return tots, rep
 
 
 def pool_lateral(s: Serie, modo: str, n: int, esc: dict, jan) -> dict:
-    """{periodo: array de barras laterais elegiveis a entrada} do modo:
-    ATR > 0, EMA de todos os N definida, lateral; sandbox sem as ultimas
-    `borda` barras."""
+    """{(periodo, N, long): array de barras laterais elegiveis a entrada} do
+    modo: ATR > 0, EMA de todos os N definida, lateral; sandbox sem as
+    ultimas `borda` barras. Lado certo da media da propria barra: LONG so
+    com close < EMA(N), SHORT so com close > EMA(N) (29/11/2026)."""
     out = {}
     ini = max(NS) - 1
     lim = n - esc["borda"] if modo == "sandbox" else n
@@ -335,7 +349,11 @@ def pool_lateral(s: Serie, modo: str, n: int, esc: dict, jan) -> dict:
             p = kr.periodo({"ts": s.v.ts[i]}, "sandbox")
             if p is None:
                 continue
-        out.setdefault(p, array("q")).append(i)
+        c = s.v.c[i]
+        for N in NS:
+            e = s.ema[N][i]
+            if c != e:
+                out.setdefault((p, N, c < e), array("q")).append(i)
     return out
 
 
@@ -525,7 +543,8 @@ CAMPOS_RESUMO = (
      "dd_pct_max", "dd_usd_max", "dias_abaixo_pico_max",
      f"liq{ALAV}_n", f"liq{ALAV}_usd"] +
     [f"pp_{x}" for x in ("media", "min", "max", "abaixo", "pct", "nd")] +
-    [f"ps_{x}" for x in ("media", "min", "max", "abaixo", "pct")])
+    [f"ps_{x}" for x in ("media", "min", "max", "abaixo", "pct",
+                         "reposicao")])
 CAMPOS_COMPL = ["celula", "periodo", "n_dias", "dia_ini", "dia_fim", "corr",
                 "kis_ret_pct", "kis_dd_usd", "kis_dd_pct", "kis_dias_abaixo",
                 "soma_ret_pct", "soma_dd_usd", "soma_dd_pct",
@@ -555,7 +574,8 @@ def para_carteira(t: dict) -> dict:
 
 
 def linha_resumo(cel: dict, per: str, tr: list, rc: dict, cam: dict,
-                 mmr: float, n_univ: int, pp, pp_nd: str, ps) -> dict:
+                 mmr: float, n_univ: int, pp, pp_nd: str, ps,
+                 ps_rep=None) -> dict:
     row = {"celula": cel["nome"], "periodo": per, **_desc(cel), "n": len(tr),
            "moedas_universo": n_univ}
     if tr:
@@ -599,6 +619,7 @@ def linha_resumo(cel: dict, per: str, tr: list, rc: dict, cam: dict,
                         f"{pre}_max": max(tots), f"{pre}_abaixo": ab,
                         f"{pre}_pct": pc})
     row["pp_nd"] = pp_nd
+    row["ps_reposicao"] = ps_rep
     return {k: _f(row.get(k)) for k in CAMPOS_RESUMO}
 
 
@@ -728,7 +749,7 @@ def main(argv=None) -> int:
                 modo = "novo" if p == "NOVO" else "sandbox"
                 cam = A["cam"][modo]
                 tr = por[p]
-                pp = ps = None
+                pp = ps = ps_rep = None
                 pp_nd = ""
                 if cel["R"] is None:
                     ctrl[(cel["nome"], p)] = [{"long": t["long"],
@@ -738,17 +759,18 @@ def main(argv=None) -> int:
                     pp = placebo_portao(ctrl[(controle_de(cel), p)], tr)
                     if pp is None:
                         pp_nd = "celula>controle"
-                    pools = {s: A["pools"][s][modo].get(p, ())
-                             for s in A["series"]}
+                    pools = {(s, lg): A["pools"][s][modo].get(
+                        (p, cel["N"], lg), ()) for s in A["series"]
+                        for lg in (True, False)}
                     n_of = {s: (x.n_sb if modo == "sandbox" else x.v.n)
                             for s, x in A["series"].items()}
-                    ps = placebo_sinal(A["series"], pools, contagem(tr), cel,
+                    ps, ps_rep = placebo_sinal(A["series"], pools, contagem(tr), cel,
                                        n_of, esc)
                 rc = cart.roda([para_carteira(t) for t in tr], cam,
                                bar_ms=esc["bar_ms"])
                 dia.anexa(cel["nome"], p, rc["diario"])
                 row = linha_resumo(cel, p, tr, rc, cam, args.mmr, n_univ, pp,
-                                   pp_nd, ps)
+                                   pp_nd, ps, ps_rep)
                 w_rs.writerow(row)
                 if p in kis:
                     cd = deltas_diario([(d["data"], d["banca_usd"])
@@ -808,8 +830,10 @@ def main(argv=None) -> int:
         f"de {esc['borda']} barras; NOVO sem, aberto no fim marcado no ultimo"
         " fechamento. P-portao: celula com mais trades que o controle num "
         "lado = nd. P-sinal: entradas sorteadas simuladas uma a uma, sem a "
-        "guarda de uma posicao por moeda; LONG sorteado acima da EMA sai no "
-        "open seguinte pelo alvo. Complementaridade so na intersecao dos "
+        "guarda de uma posicao por moeda, sorteadas do lado certo da media "
+        "(LONG com close < EMA(N), SHORT com close > EMA(N) na barra); "
+        "reposicao so onde o pool e menor que a contagem (ps_reposicao). "
+        "Complementaridade so na intersecao dos "
         "dias das duas carteiras dentro do periodo (KIS sozinho tambem). "
         f"{len(todas)} celulas lidas juntas = comparacoes multiplas.")
     return 0
