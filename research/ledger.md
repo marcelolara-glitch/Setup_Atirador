@@ -1499,18 +1499,41 @@ Janela (REGIME, camada 3): por contagem de trades com ≥ 2 episódios em direç
 - PR #176 (merge `22a7b15`, commit `bb6b823`): o quadro diário usa `ATIVOS`, como o delta. Ficha com banca sai no formato por seções da mensagem de 4h, sobre as últimas 24h. A janela das duas mensagens sai em BRT (offset fixo −3h). Os crons seguem em UTC. Os `config_hash` não mudaram.
 - Leitura do horário: o quadro roda às 00:20 UTC e cobre `21:20 → 21:20 BRT`. São as mesmas 6 rodadas de 4h de um dia de calendário. Para o dia 00:00–24:00 BRT, basta mudar o cron para `20 3 * * *`. Decisão do Marcelo; hoje está mantido.
   
+## 2026-11-28 — JANELA DO FORWARD `kis_3489_final_4h` (decisão do Marcelo)
+ 
+- Teto: 27/02/2027 (3 meses a partir do início de 27/11/2026).
+- Encerramento antes do teto: só por contagem, conforme o REGIME (camada 3). Exige pelo menos 50 trades fechados e pelo menos 2 episódios em direções opostas. O resultado não encerra a janela.
+- Desligamento operacional: valem os critérios de 09/09 (rodada ausente em 2 barras seguidas; falhas > 0 em 3 rodadas seguidas; símbolo ausente sem registro de delistagem).
+  
+## 2026-11-28 — NÚMEROS DO `holdout_2026` (rodada de 22/11)
+ 
+Log `logs/holdout_2026_20261122_2304.log` (sandbox; CSV de 720 linhas ao lado). Período 31/08/2026 16:00 → 14/11/2026 12:00 UTC, 65 moedas, 4h. Só medição. Trades abertos no fim foram marcados no último close, e a curva é por ordem de entrada, sem marcação a mercado.
+ 
+| setup | n | total @10 bps | bps/trade | vencedores | rebaixamento | LONG @10 | SHORT @10 |
+|---|---|---|---|---|---|---|---|
+| KIS_E0 (sem stop) | 254 | +151.740 | +597 | 42,1% | 63.334 | +17.942 (102) | +133.798 (152) |
+| KIS_E1-3 (stop 3 ATR) | 254 | +153.636 | +605 | 39,0% | 49.867 | +13.854 (102) | +139.782 (152) |
+| AIO_G1 | 212 | +24.196 | +114 | 31,1% | 22.161 | −28.571 (97) | +52.768 (115) |
+ 
+- Por mês de entrada, KIS_E1-3: setembro −8.197, outubro +154.236, novembro +8.273. Sem outubro: −601 @10, −1 @6. Sem os 2% melhores trades: +118.828. Tem 54 de 65 moedas positivas.
+- Mercado no período: comprar e segurar −74.528 bps na cesta (13 de 65 em alta); vender e segurar +74.528.
+- Leitura: o resultado do KIS é um episódio só, a queda de outubro, capturado pelo lado vendido. Ele é espalhado entre as moedas e não depende de poucos trades. Fora de outubro, o KIS empata. O AIO_G1 perde nas compras e depende de novembro (sem novembro: −16.803).
+  
+## 2026-11-28 — FECHAMENTOS
+ 
+- `kis_3489_60t_4h`: `estado_ciclo=invalidado_coletor` NÃO será aplicado (decisão do Marcelo). O `estado_ciclo` entra no `config_hash`, e mudá-lo criaria uma série nova para uma ficha desligada. Basta o registro de 14/11 ("NÃO É EVIDÊNCIA") com `executar=False` (25/11).
+- KIS em 8h, 12h e 1D: código entregue (sandbox `3435b9a`) e rodado em 27/11 02:11 UTC. Os três tempos rodaram no mesmo minuto ou em minutos vizinhos, mas o instrumento nomeia os arquivos por minuto (`kis_grade_AAAAMMDD_HHMM`), e só restaram 2 conjuntos (`_0211` e `_0212`). Um dos três foi sobrescrito. Rodar de novo com intervalo de 1 minuto entre eles.
+  
 ## PENDENTES (pré-registrados)
-- Forward `kis_3489_final_4h`: Marcelo define o n de trades da janela e a data-teto; e se mantém os critérios operacionais de desligamento de 09/09 (run ausente em 2 barras seguidas; falhas > 0 em 3 runs seguidas; símbolo ausente sem registro de delistagem).
-- Conferir a primeira mensagem real do Telegram contra `trades_v10` e `carteira_v10`.
-- `research/scratch.md` (sandbox): gravar as linhas de resultado de 23 a 24/11 que estão nos documentos do Projeto (`arquivo/entrega_2026-11/scratch_kis_*`): refino, grade, stop, 1h, 1h ×4, escada. Hoje o scratch só tem as linhas de entrega desses instrumentos.
-- Registrar aqui os números da rodada `holdout_2026` de 22/11 (log na VM).
-- KIS final em 8h, 12h e 1D na régua H1/H2/NOVO (próxima conversa; exige estender o `kis_grade` para tempos maiores que 4h).
+- Conferir a primeira mensagem real do Telegram contra `trades_v10` e `carteira_v10`, quando sair o primeiro trade.
+- `research/scratch.md` (sandbox): briefing de 28/11 entregue ao Code para gravar as 6 linhas de resultado de 23 a 25/11. Fecha quando o commit aparecer.
+- KIS final em 8h, 12h e 1D: rodar de novo, sem colisão de nomes, e ler na régua H1/H2/NOVO.
 - Setups novos: reversão à média, trio Supertrend (Hull Suite, AlphaTrend, Pivot Point SuperTrend), par assimétrico, lista pessoal do Marcelo.
-- `kis_3489_60t_4h` (82488baa3086): `estado_ciclo=invalidado_coletor` decidido em 10/09 nunca aplicado (só `executar=False`, em 25/11).
 - Parada de H2 do candidato (201 dias abaixo do pico): entrada ou mercado. Sem frente aberta.
 - H-42 e N=240: fila ancorada no DONCHIAN-A, encerrado em 14/11. Decisão do Marcelo se seguem.
 - VM: memória (swap 841/1023 MB em 14/11); disco com os journals antigos — limpeza só se ficar crítico (decisão de 25/11).
 - Auditoria de indexação posicional (replay/sweep/null_model).
 - Hardening do juice (contiguidade por timestamp).
 - Higiene de logs v8.
+- `kis_grade` nomeia os arquivos por minuto: duas rodadas no mesmo minuto se sobrescrevem em silêncio.
  
