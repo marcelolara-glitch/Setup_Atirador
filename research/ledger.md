@@ -1493,6 +1493,12 @@ Ficha: `kis_3489_final_4h`, `config_hash` 79bbf2bcc366, modo shadow (paper).
 Rampa: as posições entram conforme os sinais aparecem; as primeiras ~2,5 semanas são rampa, não regime (mesma leitura de 30/08).
 Janela (REGIME, camada 3): por contagem de trades com ≥ 2 episódios em direções opostas; data-limite só como teto. O n e o teto são do Marcelo (ver PENDENTES).
  
+## 2026-11-28 — QUADRO DIÁRIO SÓ DA FICHA LIGADA; MENSAGENS EM BRT
+ 
+- Problema visto no Telegram em 28/11: o quadro diário (cron 00:20 UTC) listava as 4 fichas do `REGISTRO`, inclusive as desligadas, com o histórico antigo delas (as 34 "abertas" do `kis_3489_60t_4h` são posições que ninguém mais administra). A ficha ligada saía na régua antiga (nocional 1.000, sem alavancagem), diferente da mensagem de 4h (banca 10.000, mão 450, 5x).
+- PR #176 (merge `22a7b15`, commit `bb6b823`): o quadro diário usa `ATIVOS`, como o delta. Ficha com banca sai no formato por seções da mensagem de 4h, sobre as últimas 24h. A janela das duas mensagens sai em BRT (offset fixo −3h). Os crons seguem em UTC. Os `config_hash` não mudaram.
+- Leitura do horário: o quadro roda às 00:20 UTC e cobre `21:20 → 21:20 BRT`. São as mesmas 6 rodadas de 4h de um dia de calendário. Para o dia 00:00–24:00 BRT, basta mudar o cron para `20 3 * * *`. Decisão do Marcelo; hoje está mantido.
+  
 ## PENDENTES (pré-registrados)
 - Forward `kis_3489_final_4h`: Marcelo define o n de trades da janela e a data-teto; e se mantém os critérios operacionais de desligamento de 09/09 (run ausente em 2 barras seguidas; falhas > 0 em 3 runs seguidas; símbolo ausente sem registro de delistagem).
 - Conferir a primeira mensagem real do Telegram contra `trades_v10` e `carteira_v10`.
@@ -1500,7 +1506,6 @@ Janela (REGIME, camada 3): por contagem de trades com ≥ 2 episódios em direç
 - Registrar aqui os números da rodada `holdout_2026` de 22/11 (log na VM).
 - KIS final em 8h, 12h e 1D na régua H1/H2/NOVO (próxima conversa; exige estender o `kis_grade` para tempos maiores que 4h).
 - Setups novos: reversão à média, trio Supertrend (Hull Suite, AlphaTrend, Pivot Point SuperTrend), par assimétrico, lista pessoal do Marcelo.
-- Quadro diário (00:20 UTC) ainda no formato antigo e listando as 4 fichas; remodelar se o Marcelo quiser.
 - `kis_3489_60t_4h` (82488baa3086): `estado_ciclo=invalidado_coletor` decidido em 10/09 nunca aplicado (só `executar=False`, em 25/11).
 - Parada de H2 do candidato (201 dias abaixo do pico): entrada ou mercado. Sem frente aberta.
 - H-42 e N=240: fila ancorada no DONCHIAN-A, encerrado em 14/11. Decisão do Marcelo se seguem.
