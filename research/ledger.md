@@ -1524,16 +1524,29 @@ Log `logs/holdout_2026_20261122_2304.log` (sandbox; CSV de 720 linhas ao lado). 
 - `kis_3489_60t_4h`: `estado_ciclo=invalidado_coletor` NÃO será aplicado (decisão do Marcelo). O `estado_ciclo` entra no `config_hash`, e mudá-lo criaria uma série nova para uma ficha desligada. Basta o registro de 14/11 ("NÃO É EVIDÊNCIA") com `executar=False` (25/11).
 - KIS em 8h, 12h e 1D: código entregue (sandbox `3435b9a`) e rodado em 27/11 02:11 UTC. Os três tempos rodaram no mesmo minuto ou em minutos vizinhos, mas o instrumento nomeia os arquivos por minuto (`kis_grade_AAAAMMDD_HHMM`), e só restaram 2 conjuntos (`_0211` e `_0212`). Um dos três foi sobrescrito. Rodar de novo com intervalo de 1 minuto entre eles.
   
+## 2026-11-28 — KIS FINAL EM 8h, 12h E 1D (sandbox)
+ 
+Rodada `kis_grade_20261129_0132` (8h), `_0134` (12h) e `_0135` (1D), sandbox `3435b9a`. Dono dos números: `research/scratch.md` (sandbox) e `logs/kis_grade_resumo_*.csv` na VM. Conferência contra o `kis_refino`: trade a trade, diferença 0 nos 3 períodos e nos 3 tempos.
+- No mesmo risco (queda máxima de 2.000 USD), a célula final soma nos 3 períodos: 4h 4.578 USD (rodadas de 23 e 24/11), 8h 3.166, 12h 3.151, 1D 1.666. Pior período (retorno/rebaixamento): 4h 1,33; 8h 0,58; 12h 0,08; 1D 0,36. Nenhum tempo maior supera o 4h.
+- Os tempos maiores perdem em H1, nas vendas e fora do episódio de nov/2024. Ganham em H2: menos tempo abaixo do pico (8h 118 dias, 12h 91, contra 201 no 4h) e trimestres positivos 3/5 (2/5 no 4h).
+- Alavancagem: o stop de 3 ATR fica mais longe (distância p50: 8h 12%, 12h 15%, 1D 25%, contra 9% no 4h). A 5x seriam liquidados antes do stop, em H1, 9% dos trades no 8h, 18% no 12h e 53% no 1D.
+- Leitura: o 4h segue sendo o tempo do setup. A melhora de H2 nos tempos maiores mostra que parte da parada de 201 dias é ruído de 4h em mercado lateral, não só entrada.
+  
+## 2026-11-28 — FECHAMENTO
+ 
+- `research/scratch.md`: as 6 linhas de 23 a 25/11 foram gravadas (sandbox `5ff5b8b`).
+  
 ## PENDENTES (pré-registrados)
 - Conferir a primeira mensagem real do Telegram contra `trades_v10` e `carteira_v10`, quando sair o primeiro trade.
-- `research/scratch.md` (sandbox): briefing de 28/11 entregue ao Code para gravar as 6 linhas de resultado de 23 a 25/11. Fecha quando o commit aparecer.
-- KIS final em 8h, 12h e 1D: rodar de novo, sem colisão de nomes, e ler na régua H1/H2/NOVO.
+- `research/scratch.md` (sandbox): gravar a linha da rodada de 8h, 12h e 1D (briefing de 28/11 ao Code).
+- KIS em tempos maiores: Marcelo decide se a frente fecha.
 - Setups novos: reversão à média, trio Supertrend (Hull Suite, AlphaTrend, Pivot Point SuperTrend), par assimétrico, lista pessoal do Marcelo.
-- Parada de H2 do candidato (201 dias abaixo do pico): entrada ou mercado. Sem frente aberta.
+- Parada de H2 do candidato (201 dias abaixo do pico no 4h; 91 a 118 dias no 8h e no 12h): entrada ou mercado. Sem frente aberta.
 - H-42 e N=240: fila ancorada no DONCHIAN-A, encerrado em 14/11. Decisão do Marcelo se seguem.
 - VM: memória (swap 841/1023 MB em 14/11); disco com os journals antigos — limpeza só se ficar crítico (decisão de 25/11).
 - Auditoria de indexação posicional (replay/sweep/null_model).
 - Hardening do juice (contiguidade por timestamp).
 - Higiene de logs v8.
 - `kis_grade` nomeia os arquivos por minuto: duas rodadas no mesmo minuto se sobrescrevem em silêncio.
+- `kis_grade`, carteira sem teto: os "dias abaixo do pico" de um período passam da duração dele (1D H1: 504 dias em um período de 1 ano), porque a carteira segue até o último trade fechar. Conferir antes de usar esse número como medida.
  
