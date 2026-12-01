@@ -1536,17 +1536,35 @@ Rodada `kis_grade_20261129_0132` (8h), `_0134` (12h) e `_0135` (1D), sandbox `34
  
 - `research/scratch.md`: as 6 linhas de 23 a 25/11 foram gravadas (sandbox `5ff5b8b`).
   
+## 2026-11-29/30 — FRENTE LATERAL: ENCERRADA (decisão do Marcelo, 30/11)
+ 
+Dono dos números: `research/scratch.md` (sandbox) e os logs `lateral_desvio_20261129_203117` (4h) e `reversao_vr_20261130_224610` na VM. Aqui só o que decidiu o caminho.
+Pergunta da frente: um setup de reversão à média que só opera em mercado "sem tendência" complementa o KIS final na parada de H2?
+- 29/11 — `lateral_desvio` (sandbox `ff497cf`; placebo de sinal corrigido em `9f1b927`): desvio da média EMA(N) ± k·ATR14, só com |inclinação EMA21 do 4h| < 0,02 ATR/barra (sem ADX); 36 células + 12 controles sem regime; placebos de portão e de sinal; carteira de referência com mão de 300.
+  - O detector não separa regime: 12,6% das barras em lateral em H1 contra 13,6% em H2, quase igual nas 65 moedas.
+  - Controles sem regime com N=50: negativos nos 3 períodos; em H1, de −37 a −58 bps/trade.
+  - Melhor célula (`n50_k2_s3_sai`): banca +1,9 / +1,7 / +1,0% em H1/H2/NOVO; negativa sem o melhor mês em H2 e no NOVO; vizinhas negativas. Ilha, não platô.
+  - Contra o KIS final: correlação diária −0,18 a +0,02; em H2, queda máxima da soma 2.276 USD contra 2.181 do KIS sozinho, mesmos dias abaixo do pico. Não complementa.
+  - 1h: abortado por memória na 7ª de 48 células (RSS 301 MiB > teto 250). Não repetido.
+- 30/11 — `reversao_vr` (commit `8f14600`): variance ratio de Lo-MacKinlay em 1h, 65 moedas, horizontes de 4h e 1 dia, preço da moeda e resíduo contra a cesta (beta causal de 720 h).
+  - Preço (premissa do grid): em H2, VR(4h) mediano 0,993 e 2% das moedas com reversão significativa (acaso ≈ 2,5%); em H1, 0,956 e 17%. O ano lateral não tem mais reversão que o de tendência.
+  - Resíduo contra a cesta, 1 dia: VR mediano 0,946 / 0,945 / 0,937 em H1/H2/NOVO. Estável e fraco (3% a 12% das moedas significativas).
+  - Persistência mês a mês e ligação com o P&L mensal do KIS: nenhuma das 12 correlações passa do valor crítico.
+- Decisão (Marcelo, 30/11): frente lateral encerrada, grid incluído. Reversão entre moedas sem frente aberta.
+  
 ## PENDENTES (pré-registrados)
 - Conferir a primeira mensagem real do Telegram contra `trades_v10` e `carteira_v10`, quando sair o primeiro trade.
-- `research/scratch.md` (sandbox): gravar a linha da rodada de 8h, 12h e 1D (briefing de 28/11 ao Code).
+- `research/scratch.md` (sandbox): gravar as linhas de 29/11 (`lateral_desvio`) e 30/11 (`reversao_vr`) (briefing de 30/11 ao Code).
 - KIS em tempos maiores: Marcelo decide se a frente fecha.
-- Setups novos: reversão à média, trio Supertrend (Hull Suite, AlphaTrend, Pivot Point SuperTrend), par assimétrico, lista pessoal do Marcelo.
-- Parada de H2 do candidato (201 dias abaixo do pico no 4h; 91 a 118 dias no 8h e no 12h): entrada ou mercado. Sem frente aberta.
+- Setups novos: trio Supertrend (Hull Suite, AlphaTrend, Pivot Point SuperTrend), par assimétrico, lista pessoal do Marcelo.
+- Parada de H2 do candidato (201 dias abaixo do pico no 4h; 91 a 118 dias no 8h e no 12h): entrada ou mercado. A frente lateral (encerrada em 30/11) não resolveu. Sem frente aberta.
+- Reversão entre moedas (resíduo contra a cesta, 1 dia): VR ~0,94 estável nos 3 períodos, fraco e provavelmente do tamanho do custo. Sem frente aberta.
+- Funding/carry: prioridade 1 de 20/08, nunca feito. Sem frente aberta.
 - H-42 e N=240: fila ancorada no DONCHIAN-A, encerrado em 14/11. Decisão do Marcelo se seguem.
-- VM: memória (swap 841/1023 MB em 14/11); disco com os journals antigos — limpeza só se ficar crítico (decisão de 25/11).
+- VM: memória (swap 841/1023 MB em 14/11; rodada 1h do `lateral_desvio` abortou em 301 MiB em 29/11); disco com os journals antigos — limpeza só se ficar crítico (decisão de 25/11).
 - Auditoria de indexação posicional (replay/sweep/null_model).
 - Hardening do juice (contiguidade por timestamp).
 - Higiene de logs v8.
-- `kis_grade` nomeia os arquivos por minuto: duas rodadas no mesmo minuto se sobrescrevem em silêncio.
+- `kis_grade` nomeia os arquivos por minuto: duas rodadas no mesmo minuto se sobrescrevem em silêncio. (Os instrumentos de 29 e 30/11 já usam segundos.)
 - `kis_grade`, carteira sem teto: os "dias abaixo do pico" de um período passam da duração dele (1D H1: 504 dias em um período de 1 ano), porque a carteira segue até o último trade fechar. Conferir antes de usar esse número como medida.
  
