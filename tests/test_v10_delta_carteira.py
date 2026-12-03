@@ -308,10 +308,10 @@ def test_quadro_diario_janela_de_24h(tmp_path):
     conn.commit()
     txt = relatorio.build_report(conn, now, specs=[sp])
     assert txt.splitlines()[0].startswith("📋 <b>[V10] quadro diário</b> ")
-    assert "0 trades → +0,00 USDT" in txt               # 25h atrás: fora
+    assert "FECHADAS NO DIA (0) → +0,00 USDT" in txt    # 25h atrás: fora
     _linha(conn, sp, "NOVA", "LONG", status="STOP", exit_ts=ate - 23 * H,
            bps=-100, entry_ts=ate - 30 * H)
     conn.commit()
     txt = relatorio.build_report(conn, now, specs=[sp])
-    assert "1 trades → −4,50 USDT" in txt               # 23h atrás: dentro
-    assert "Coleta n/d · guarda n/d" in txt
+    assert "FECHADAS NO DIA (1) → −4,50 USDT" in txt    # 23h atrás: dentro
+    assert "Rodadas no dia: 0/6 · liquidações 0" in txt
