@@ -116,4 +116,4 @@ GitHub (fonte da verdade do código)
                            └── resposta em <1s aos comandos
 ```
 
-O `/scan` e `/analisar` do bot continuam disparando **GitHub Actions via workflow_dispatch** — o resultado do scan chega via Telegram (~2min).
+O bot só consulta o v10, em modo só leitura no journal: `/status`, `/quadro`, `/posicoes`, `/trade X`, `/fechados Nd`, `/ajuda`. O menu é registrado na partida do serviço — depois de `git pull`, rode `sudo systemctl restart atirador-bot`.
