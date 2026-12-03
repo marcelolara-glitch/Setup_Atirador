@@ -359,8 +359,15 @@ def _process_updates(updates: list, bot_state: dict, offset: int) -> int:
             continue
 
         text = msg.get("text", "")
-        ok = _enviar(responder(text))
-        _log(f"{_ts()} | {(text or '')[:40]} → {'enviado ✅' if ok else 'falhou ❌'}")
+        try:
+            ok = _enviar(responder(text))
+            _log(f"{_ts()} | {(text or '')[:40]} → {'enviado ✅' if ok else 'falhou ❌'}")
+        except Exception as e:
+            # Falha de um update não trava a fila: loga, avisa com _tg_send puro
+            # (sem fatiar/v10, que podem ser a causa) e segue. Só o tipo vai ao
+            # chat: a mensagem da exceção pode ter < > e quebrar o HTML.
+            _log(f"{_ts()} | {(text or '')[:40]} → erro: {type(e).__name__}: {e}")
+            _tg_send(f"⚠️ falha interna do bot: {type(e).__name__}")
 
     bot_state["last_update_id"] = last_update_id
     bot_state["last_run"] = _ts()

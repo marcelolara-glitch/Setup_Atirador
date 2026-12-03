@@ -159,3 +159,25 @@ def test_resposta_longa_e_fatiada(posts, monkeypatch):
     assert len(posts) > 1
     assert all(len(kw["json"]["text"]) <= relatorio.LIMITE_TELEGRAM
                for _, kw in posts)
+
+
+def test_falha_no_envio_nao_trava_a_fila(posts, monkeypatch):
+    """Erro em _enviar (ex.: pandas ausente) não pode prender o offset: avisa
+    no chat e segue para o próximo update."""
+    enviados = []
+
+    def _enviar(text):
+        if not enviados:
+            enviados.append(None)
+            raise ModuleNotFoundError("No module named 'pandas'")
+        enviados.append(text)
+        return True
+
+    avisos = []
+    monkeypatch.setattr(bot, "_enviar", _enviar)
+    monkeypatch.setattr(bot, "_tg_send", lambda t: avisos.append(t) or True)
+    novo = bot._process_updates(
+        [_update("/status", uid=7), _update("/ajuda", uid=8)], {}, 7)
+    assert novo == 9
+    assert enviados[1] == bot.cmd_ajuda()
+    assert avisos == ["⚠️ falha interna do bot: ModuleNotFoundError"]
