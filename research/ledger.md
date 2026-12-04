@@ -1568,21 +1568,25 @@ Pergunta da frente: um setup de reversão à média que só opera em mercado "se
   - Decisão sobre a margem: pendente.
 - Sandbox: o merge de `claude/upbeat-bohr-1buklp` (`f9beee2`) trouxe o `reversao_vr` e as linhas de 29 e 30/11 do scratch.
   
+## 2026-12-04 — TELEGRAM NO LAYOUT v2 COMPLETO; REGRAS DO PROJETO REVISTAS
+ 
+- Telegram, #183 (merge `6fce80d`): o delta de 4h passa ao layout v2, montado pelas mesmas funções do quadro diário. Fica sem a seção "Desde", e a Saúde passa a ter ✅/⚠️/⚪. Valem para o diário, o delta e o bot: hora no começo das linhas de Movimento, liquidação como `liq ⚠️`, stop e demais preços calculados com as casas da entrada, "valores em USDT" e símbolo sem sufixo em `/fechados` e `/trade`.
+- Regras (decisão do Marcelo):
+  - Instruções do Projeto na versão 04/12/2026: o claude.ai grava o scratch direto e escreve o ledger por PR, que ele mesmo funde quando o Marcelo escreve PUBLICAR; os 4 comandos de toda rodada de VM ficam escritos.
+  - `CLAUDE.md` reescrito (#182, merge `c607294`): v10 + sandbox, papéis, git e VM. Sai a descrição do scanner v9.
+- Pine de bancada do KIS final (`padroes/kis_final_bancada.pine`, v1, NÃO compilado): espelho da ficha `kis_3489_final_4h` para acompanhar o forward no TradingView. Diferenças conhecidas para a VM estão no cabeçalho do arquivo; a VM vale.
+  
 ## PENDENTES (pré-registrados)
 - Margem do forward, isolada × cruzada: decisão do Marcelo (scratch 04/12). O claude.ai recomenda manter a isolada a 5x: o ganho da cruzada é pequeno e frágil, e o custo dela (perda maior por trade, cascata dentro da barra) aparece quando o mercado quebra.
 - Teste a fazer: mão pelo risco do stop (risco fixo em USD por trade, comparado no mesmo rebaixamento máximo). Ressalva do Marcelo: a mão muda a cada trade, o que tira do padrão do setup e complica a leitura de performance.
-- Telegram, para terminar a formatação:
-  - delta de 4h no layout v2 (esboço de 03/12, aguarda aprovação);
-  - stop calculado com as mesmas casas da entrada, sem o ".0" final;
-  - "USDT" no cabeçalho e acento em "liquidação" em `/fechados` e `/trade`;
-  - linhas de "Fechou" mais curtas (hora no começo, "liq").
+- Telegram: conferir a primeira mensagem de 4h e o primeiro quadro diário reais no layout v2. Ajustes vão numa segunda rodada (Marcelo, 04/12).
+- Pine `kis_final_bancada.pine` v1: compilar no TradingView e conferir os trades do forward contra o `/fechados`.
 - Cron do quadro diário: cobre 21:20 → 21:20 BRT. Para o dia de calendário, `20 3 * * *`. Decisão do Marcelo.
 - Conferir a primeira mensagem real do Telegram contra `trades_v10` e `carteira_v10`. Em 03/12 a soma bateu (hoje = realizado + aberto; 4 fechados = 2 stops + 1 flip + 1 liquidação), mas a conferência trade a trade contra o banco não foi feita.
 - `candles_v9.db` termina em 22/11: a janela FORWARD do backtest não roda, e a conferência do PARTIUSDT ficou pendente.
 - `bloco_delta` (fichas desligadas) ainda filtra eventos pela abertura da barra. Só importa se alguma ficha voltar.
 - `carteira.liquidacao` não devolve `liq_ts`. O `liquidacao_kis` tem uma cópia da regra (para com erro se discordar).
 - `GITHUB_TOKEN` e `GITHUB_REPOSITORY` ainda aparecem em `deploy/install.sh` e no `README-vm.md`. O bot não usa mais.
-- CLAUDE.md do repo vencido na divisão de papéis (vale a seção "Papéis" das instruções do Projeto).
 - KIS em tempos maiores: Marcelo decide se a frente fecha.
 - Setups novos: trio Supertrend (Hull Suite, AlphaTrend, Pivot Point SuperTrend), par assimétrico, lista pessoal do Marcelo.
 - Parada de H2 do candidato (201 dias abaixo do pico no 4h; 91 a 118 dias no 8h e no 12h): entrada ou mercado. A frente lateral (encerrada em 30/11) não resolveu. Sem frente aberta.
