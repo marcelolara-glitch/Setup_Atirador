@@ -53,6 +53,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
 from shadow.vigia import _utc_date_of_ms
 from v10.runner import _bar_ms
@@ -415,7 +416,7 @@ def bloco_delta(conn, spec, desde_ms, ate_ms, falhas=None, venue_alt=None) -> st
     return "\n".join(L)
 
 
-# --- DELTA POR SEÇÕES: fichas com `banca_usdt` (kis_3489_final_4h) -----------
+# --- CARTEIRA: fichas com `banca_usdt` (kis_3489_final_4h) -----------------
 # LEITURA DO ABERTO (a mesma em todas as seções): o "não realizado" de uma
 # aberta é SÓ a fração restante marcada no último close; o que as parciais dela
 # já executaram entra no REALIZADO. `pnl_corrente_pct` do runner traz as duas
@@ -494,8 +495,8 @@ def carteira(conn, spec, rows=None) -> dict:
     """Retrato da carteira AGORA, em USDT. Puro: só lê `trades_v10`.
 
     É a linha que o runner grava em `carteira_v10` a cada passada e a base das
-    seções Carteira/Abertas do delta. Nocional das abertas = `mao_usdt` × fração
-    restante (o tamanho que de fato segue na mão).
+    seções de resultado e Em carteira do delta e do quadro. Nocional das
+    abertas = `mao_usdt` × fração restante (o tamanho que de fato segue na mão).
     """
     ep = spec.exit_params or {}
     mao = float(ep["mao_usdt"])
@@ -557,29 +558,9 @@ def _data_janela(desde_ms, ate_ms) -> str:
     return f"{d.strftime('%d/%m %H:%M')} → {fim} BRT"
 
 
-def _secao(titulo: str) -> str:
-    return f"━━━━━━ {titulo} ━━━━━━"
-
-
-def _lado(rotulo: str, n: int, usdt: float, extra: str = "") -> str:
-    return f"   {rotulo.ljust(5)} {n} → {_br(usdt)}{extra}"
-
-
-def _identidade(spec) -> str:
-    """`KIS 34/89 4h · paper · banca 10.000 · mão 450 · 5x` — a mesma linha no
-    delta e no quadro diário."""
-    ep = spec.exit_params or {}
-    alav = ep.get("alav")
-    modo = _ROTULO_MODO.get(spec.mode, spec.mode)
-    return (f"{NOME_EXIBICAO.get(spec.setup_id, spec.setup_id)} · {modo} · "
-            f"banca {_br(float(ep['banca_usdt']), 0, False)} · "
-            f"mão {_br(float(ep['mao_usdt']), 0, False)}"
-            + (f" · {_br(alav, 0, False)}x" if alav else ""))
-
-
 def _contas_carteira(conn, spec, rows, c) -> dict:
     """Contas do acumulado (banca, stops, exposição, rebaixamento). Uma conta
-    só: o delta (:func:`_linhas_carteira`) e o quadro só formatam."""
+    só: o "Desde" do quadro diário só formata."""
     ep = spec.exit_params or {}
     banca0 = float(ep["banca_usdt"])
     alav = ep.get("alav")
@@ -603,32 +584,22 @@ def _contas_carteira(conn, spec, rows, c) -> dict:
             "dd_atual": dd_atual, "dd_max": dd_max}
 
 
-def _linhas_carteira(conn, spec, rows, c, titulo: str) -> list:
-    """Seção CARTEIRA (acumulado) do delta de 4h."""
-    k = _contas_carteira(conn, spec, rows, c)
-    return [_secao(titulo),
-            f"Banca: {_br(k['banca'], 2, False)} USDT ({_br(k['banca_pct'], 1)}%)",
-            f"Realizado acumulado: {_br(c['realizado_usdt'])} USDT",
-            f"Stops acumulados: {_br(k['stops_usdt'])} USDT ({k['n_stops']} stops)",
-            f"Exposição {_br(k['expo'], 1, False)}×"
-            + ("" if k["margem"] is None
-               else f" · margem {_br(k['margem'], 0, False)} USDT"),
-            f"Rebaixamento: atual {_br(k['dd_atual'], 1, False)}% · "
-            f"máximo {_br(k['dd_max'], 1, False)}%"]
+# Nome de exibição do motivo quando o status gravado é ASCII.
+_MOTIVO_EXIBIDO = {"liquidacao": "liquidação"}
 
 
 def _por_motivo(fechados) -> str:
     """` · stop n · flip n` (+ outro motivo só se > 0)."""
     mot = [str(r["status"]).lower() for r in fechados]
     nomes = list(_MOTIVOS) + sorted(set(mot) - set(_MOTIVOS))
-    return "".join(f" · {m} {mot.count(m)}" for m in nomes
+    return "".join(f" · {_MOTIVO_EXIBIDO.get(m, m)} {mot.count(m)}" for m in nomes
                    if m in _MOTIVOS or mot.count(m))
 
 
 def _pernas_vivas(rows, spec, desde_ms, ate_ms) -> list:
     """Parciais conhecidas na janela, SÓ de trades que seguem abertos no fim
     dela. Parcial de trade que fechou na janela já está no resultado do trade
-    inteiro em Fechadas; repeti-la seria contar duas vezes. "Segue aberto" é
+    inteiro em Fechou; repeti-la seria contar duas vezes. "Segue aberto" é
     pela hora em que a saída ficou conhecida (:func:`_conhecido_ms`), a mesma
     régua da janela. -> [(parcial, row)]."""
     vivos = [r for r in rows if r["exit_ts"] is None
@@ -637,80 +608,18 @@ def _pernas_vivas(rows, spec, desde_ms, ate_ms) -> list:
             if _evento_na_janela(p.get("ts_ms"), spec, desde_ms, ate_ms)]
 
 
-def bloco_carteira(conn, spec, desde_ms, ate_ms, falhas=None, venue_alt=None,
-                   guarda=None) -> str:
-    """Delta por seções de uma ficha com `banca_usdt`. Puro: só lê o DB.
-
-    Fechadas e Parciais são da JANELA `(desde, ate]`; Abertas, Carteira e Saúde
-    saem SEMPRE — são o heartbeat. `falhas`/`guarda` `None` = sem informação da
-    run (delta rodado sozinho), impresso como `n/d`, nunca como zero.
-    """
-    ep = spec.exit_params or {}
-    custo = float(getattr(spec, "custo_bps_por_perna", 0.0) or 0.0)
-    u = float(ep["mao_usdt"]) / 10_000.0
-    rows = _ler(conn, spec)
-    fechados = [r for r in rows if r["status"] != "OPEN"]
-    abertas = [r for r in rows if r["status"] == "OPEN"]
-    c = carteira(conn, spec, rows)
-
-    L = [_identidade(spec)]
-
-    # FECHADAS NA JANELA — trade inteiro (inclui as parciais que ele teve)
-    janela = [r for r in fechados
-              if _evento_na_janela(r["exit_ts"], spec, desde_ms, ate_ms)]
-    L += [_secao("FECHADAS NA JANELA"),
-          f"{len(janela)} trades → {_br(sum(_liq(r, custo) for r in janela) * u)} USDT"]
-    for direcao, rot in (("SHORT", "Short"), ("LONG", "Long")):
-        lado = [r for r in janela if r["direction"] == direcao]
-        if not lado:
-            continue
-        L.append(_lado(rot, len(lado), sum(_liq(r, custo) for r in lado) * u,
-                       _por_motivo(lado)))
-
-    # PARCIAIS — execuções com ts na janela, SÓ de trades que seguem abertos no
-    # fim dela. Parcial de trade que fechou na janela já está no resultado do
-    # trade inteiro em Fechadas; repeti-la aqui seria contar duas vezes.
-    pernas = _pernas_vivas(rows, spec, desde_ms, ate_ms)
-    if pernas:
-        fr = [round(float(p["fracao"]) * 100) for p, _ in pernas]
-        grupos = " · ".join(f"{fr.count(f)} × {f}%" for f in sorted(set(fr), reverse=True))
-        tot = sum(_perna_bps(r, p["preco"], p["fracao"], custo) for p, r in pernas) * u
-        L.append(f"Parciais: {len(pernas)} → {_br(tot)} USDT ({grupos})")
-    else:
-        L.append("Parciais: 0")
-
-    # ABERTAS — só a fração restante (ver LEITURA DO ABERTO acima)
-    L += [_secao("ABERTAS"),
-          f"{len(abertas)} posições → {_br(c['aberto_usdt'])} USDT (não realizado)"
-          + (f" · {c['sem_marca']} sem marcação" if c["sem_marca"] else "")]
-    for direcao, rot in (("SHORT", "Short"), ("LONG", "Long")):
-        lado = [r for r in abertas if r["direction"] == direcao]
-        if lado:
-            v = sum(b for b in (_resto_bps(r, custo) for r in lado) if b is not None)
-            L.append(_lado(rot, len(lado), v * u))
-
-    L += _linhas_carteira(conn, spec, rows, c, "CARTEIRA")
-
-    # SAÚDE
-    n = len(spec.symbols)
-    coleta = "n/d" if falhas is None else f"{n - len(falhas)}/{n}"
-    liqs = sum(1 for r in fechados if str(r["status"]).lower() == "liquidacao")
-    L += [_secao("SAÚDE"),
-          f"Coleta {coleta} · guarda {'n/d' if guarda is None else len(guarda)}"
-          f" · liquidações {liqs}" + _fmt_venue(venue_alt)]
-    return "\n".join(L)
-
-
 # --- QUADRO DIÁRIO: o que aconteceu no dia (fichas com `banca_usdt`) ---------
 # Mesma leitura do aberto e mesmas contas do delta por seções (nenhuma conta
 # nova de P&L): o quadro só recorta a janela de outro jeito e diz QUAIS pares
 # abriram, fecharam e pegaram parcial. As seções saem em funções próprias para
 # que o bot (/posicoes, /trade, /fechados) use o MESMO formato.
 #
-# FORMATO (v2, aprovado em 03/12). HTML do Telegram. "USDT" aparece UMA vez, no
-# cabeçalho ("valores em USDT"); símbolo sem o sufixo USDT; direção em
-# minúsculas; preço EXATAMENTE como gravado (`repr`, sem `.6g`); dinheiro, % e
-# ATR em formato BR. Hora de evento = fechamento da barra (`_conhecido_ms`).
+# FORMATO (v2, aprovado em 03/12; delta de 4h no mesmo layout em 04/12). HTML
+# do Telegram. "USDT" aparece UMA vez, no cabeçalho ("valores em USDT");
+# símbolo sem o sufixo USDT; direção em minúsculas; entrada EXATAMENTE como
+# gravada e os demais preços do trade com as casas dela (:func:`_px_trade`);
+# dinheiro, % e ATR em formato BR. Hora de evento = fechamento da barra
+# (`_conhecido_ms`), NO COMEÇO da linha do evento.
 _DIA_MS = 24 * 3_600_000
 _H_MS = 3_600_000
 _DIAS_SEMANA = ("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
@@ -749,8 +658,30 @@ def _par(row) -> str:
 
 
 def _px(x) -> str:
-    """Preço exatamente como gravado no banco: sem arredondar, com ponto."""
-    return "n/d" if x is None else repr(float(x))
+    """Entrada exatamente como gravada no banco: sem arredondar, com ponto, sem
+    o `.0` de preço inteiro (`3000.0` -> `3000`) e sem notação científica."""
+    if x is None:
+        return "n/d"
+    txt = format(Decimal(repr(float(x))), "f")
+    return txt[:-2] if txt.endswith(".0") else txt
+
+
+def _casas(x) -> int:
+    """Casas decimais com que `x` foi gravado (`0.005013` -> 6, `3000.0` -> 0)."""
+    return max(0, -Decimal(repr(float(x))).normalize().as_tuple().exponent)
+
+
+def _px_trade(row, preco) -> str:
+    """Preço CALCULADO de um trade (stop, parcial, saída, liquidação) com as
+    mesmas casas decimais da entrada, arredondado. A entrada vem da corretora;
+    os outros saem de conta e carregariam 16 dígitos de ruído
+    (`0.0074222142857142855`). Sem entrada gravada, o preço como está."""
+    if preco is None:
+        return "n/d"
+    entrada = _col(row, "entry_price")
+    if entrada is None:
+        return _px(preco)
+    return f"{float(preco):.{_casas(entrada)}f}"
 
 
 def _sinal(v) -> str:
@@ -802,9 +733,9 @@ def _col(row, nome):
 
 
 def linha_fechada(row, spec, ate_ms=None) -> str:
-    """`BLUR short · stop · −51,82 · −3,0 ATR · 17:00`. Resultado = trade
-    inteiro; com parcial, `(parciais +x)` logo depois dele. Hora = fechamento
-    da barra da saída."""
+    """`17:00 HYPE short · stop · −51,82 · −3,0 ATR`. Resultado = trade
+    inteiro; com parcial, `(parciais +x)` logo depois dele. Hora =
+    fechamento da barra da saída, no começo."""
     custo, u = _custo(spec), _u(spec)
     parc = _estado(row).get("parciais") or []
     res = _br(_liq(row, custo) * u)
@@ -812,10 +743,10 @@ def linha_fechada(row, spec, ate_ms=None) -> str:
         v = sum(_perna_bps(row, p["preco"], p["fracao"], custo) for p in parc) * u
         res += f" (parciais {_br(v)})"
     motivo = str(row["status"]).lower()
-    motivo = "liquidação ⚠️" if motivo == "liquidacao" else motivo
-    return (f"{_par(row)} · {motivo} · {res} · "
-            f"{_fmt_atr(_atr_mov(row, _col(row, 'exit_price')))} · "
-            f"{_hora(_conhecido_ms(row['exit_ts'], spec), ate_ms)}")
+    motivo = "liq ⚠️" if motivo == "liquidacao" else motivo
+    return (f"{_hora(_conhecido_ms(row['exit_ts'], spec), ate_ms)} "
+            f"{_par(row)} · {motivo} · {res} · "
+            f"{_fmt_atr(_atr_mov(row, _col(row, 'exit_price')))}")
 
 
 def _resto_usdt(row, spec):
@@ -835,11 +766,12 @@ def linha_em_carteira(row, spec, ate_ms) -> str:
 
 
 def _detalhe_posicao(row, spec) -> str:
-    """`PARTI long · entrada 0.0345 · stop 0.0311593 · parciais 0/2`."""
+    """`BLUR short · entrada 0.005013 · stop 0.007422 · parciais 0/2`."""
     s, p = _estado(row), _params(row)
     previstas = len(p.get("parciais") or (spec.exit_params or {}).get("parciais") or [])
     stop = s.get("stop_vigente", p.get("stop_price"))
-    return (f"{_par(row)} · entrada {_px(row['entry_price'])} · stop {_px(stop)} · "
+    return (f"{_par(row)} · entrada {_px(row['entry_price'])} · "
+            f"stop {_px_trade(row, stop)} · "
             f"parciais {len(s.get('parciais') or [])}/{previstas}")
 
 
@@ -916,53 +848,62 @@ def _partida(conn, spec, desde_ms) -> dict:
             "aberto_usdt": float(r[2])}
 
 
-def bloco_diario(conn, spec, desde_ms, ate_ms) -> str:
-    """Quadro diário de uma ficha com `banca_usdt`. Puro: só lê o DB.
-
-    Diz o que ACONTECEU na janela `(desde, ate]` — resultado do dia, quais
-    pares abriram, fecharam e pegaram parcial — e onde a carteira está.
-    `Hoje` = `realizado` + `aberto` (variações no dia), no centavo: os dois
-    saem da diferença entre o retrato do início (:func:`_partida`) e o de agora
-    (:func:`carteira`). A mensagem inteira, cabeçalho incluído, sai daqui.
-    """
+def _cabecalho(spec, emoji: str, titulo: str, ate_ms, janela: str) -> list:
+    """Três linhas, as mesmas no quadro diário e no delta de 4h: título com o
+    dia (BRT) de `ate`, identidade da ficha e, em itálico, a janela com o
+    único "USDT" da mensagem."""
     ep = spec.exit_params or {}
-    custo, u = _custo(spec), _u(spec)
-    rows = _ler(conn, spec)
-    c = carteira(conn, spec, rows)
-    ini = _partida(conn, spec, desde_ms)
     a_dt = datetime.fromtimestamp(int(ate_ms) / 1000, BRT)
-
-    # CABEÇALHO — o único "USDT" da mensagem
     alav = ep.get("alav")
     modo = _ROTULO_MODO.get(spec.mode, spec.mode)
-    L = [f"📋 <b>Quadro diário · {_DIAS_SEMANA[a_dt.weekday()]} "
-         f"{a_dt.strftime('%d/%m')}</b>",
-         f"{NOME_EXIBICAO.get(spec.setup_id, spec.setup_id)} · {modo}"
-         + (f" · {_br(alav, 0, False)}x" if alav else ""),
-         f"<i>{(int(ate_ms) - int(desde_ms)) // _H_MS}h até "
-         f"{a_dt.strftime('%H:%M')} BRT · valores em USDT</i>", ""]
+    return [f"{emoji} <b>{titulo} · {_DIAS_SEMANA[a_dt.weekday()]} "
+            f"{a_dt.strftime('%d/%m')}</b>",
+            f"{NOME_EXIBICAO.get(spec.setup_id, spec.setup_id)} · {modo}"
+            + (f" · {_br(alav, 0, False)}x" if alav else ""),
+            f"<i>{janela} · valores em USDT</i>"]
 
-    # RESULTADO — A e B arredondados ao centavo e X = A + B: a identidade vale
-    # na tela, não só na conta.
+
+def _janela_brt(desde_ms, ate_ms) -> str:
+    """`13:16 → 17:16 BRT` no mesmo dia (BRT); senão as duas pontas com data:
+    `03/12 21:16 → 04/12 01:16 BRT`."""
+    d = datetime.fromtimestamp(int(desde_ms) / 1000, BRT)
+    a = datetime.fromtimestamp(int(ate_ms) / 1000, BRT)
+    fmt = "%H:%M" if a.date() == d.date() else "%d/%m %H:%M"
+    return f"{d.strftime(fmt)} → {a.strftime(fmt)} BRT"
+
+
+def _secao_resultado(conn, spec, rows, c, desde_ms, rotulo: str,
+                     pct: bool = True) -> list:
+    """Banca agora e o resultado da janela: `X = A + B`, com A (realizado) e
+    B (aberto) arredondados ao centavo ANTES da soma — a identidade vale na
+    tela, não só na conta. Ponto de partida = :func:`_partida` em `desde`;
+    fim = :func:`carteira` agora. `pct` acrescenta a variação de X sobre a
+    banca da partida."""
+    ini = _partida(conn, spec, desde_ms)
     k = _contas_carteira(conn, spec, rows, c)
     a = round(c["realizado_usdt"] - ini["realizado_usdt"], 2)
     b = round(c["aberto_usdt"] - ini["aberto_usdt"], 2)
     x = round(a + b, 2)
     banca_ini = ini["banca_usdt"] + ini["realizado_usdt"] + ini["aberto_usdt"]
-    L += [f"💰 <b>Banca {_br(k['banca'], 2, False)}</b> ({_br(k['banca_pct'], 1)}%)",
-          f"{_sinal(x)} Hoje {_br(x)} "
-          f"({_br(x / banca_ini * 100 if banca_ini else 0.0, 1)}%)",
-          f"realizado {_br(a)} · aberto {_br(b)}", ""]
+    var = (f" ({_br(x / banca_ini * 100 if banca_ini else 0.0, 1)}%)"
+           if pct else "")
+    return [f"💰 <b>Banca {_br(k['banca'], 2, False)}</b> ({_br(k['banca_pct'], 1)}%)",
+            f"{_sinal(x)} {rotulo} {_br(x)}{var}",
+            f"realizado {_br(a)} · aberto {_br(b)}"]
 
-    # MOVIMENTO
-    L.append("📌 <b>Movimento</b>")
+
+def _secao_movimento(conn, spec, rows, desde_ms, ate_ms) -> list:
+    """Abriu, Fechou e Parcial CONHECIDOS em `(desde, ate]`
+    (:func:`_conhecido_ms`), a hora no começo de cada item."""
+    custo, u = _custo(spec), _u(spec)
+    L = ["📌 <b>Movimento</b>"]
     novas = sorted((r for r in rows
                     if _evento_na_janela(r["entry_ts"], spec, desde_ms, ate_ms)),
                    key=lambda r: int(r["entry_ts"]))
     if novas:
         L.append(f"▲ Abriu ({len(novas)})")
-        L += [f"{_RECUO}{_par(r)} · "
-              f"{_hora(_conhecido_ms(r['entry_ts'], spec), ate_ms)}" for r in novas]
+        L += [f"{_RECUO}{_hora(_conhecido_ms(r['entry_ts'], spec), ate_ms)} "
+              f"{_par(r)}" for r in novas]
     else:
         L.append("▲ Abriu: nenhuma")
     L += secao_fechadas(conn, spec, desde_ms, ate_ms, resumo=False)
@@ -975,16 +916,36 @@ def bloco_diario(conn, spec, desde_ms, ate_ms) -> str:
         for (p, r), v in zip(pernas, vp):
             nivel = p.get("nivel_atr")
             em = "" if nivel is None else f" em {_num_atr(nivel)} ATR"
-            L.append(f"{_RECUO}{_par(r)} · {round(float(p['fracao']) * 100)}%{em} · "
-                     f"{_br(v)} · {_hora(_conhecido_ms(p['ts_ms'], spec), ate_ms)}")
+            L.append(f"{_RECUO}{_hora(_conhecido_ms(p['ts_ms'], spec), ate_ms)} "
+                     f"{_par(r)} · {round(float(p['fracao']) * 100)}%{em} · "
+                     f"{_br(v)}")
     else:
         L.append("◐ Parcial: nenhuma")
-    L.append("")
+    return L
 
-    L += secao_em_carteira(conn, spec, ate_ms)
-    L.append("")
 
-    # DESDE — acumulado da série (mesmas contas do delta)
+def bloco_diario(conn, spec, desde_ms, ate_ms) -> str:
+    """Quadro diário de uma ficha com `banca_usdt`. Puro: só lê o DB.
+
+    Diz o que ACONTECEU na janela `(desde, ate]` — resultado do dia, quais
+    pares abriram, fecharam e pegaram parcial — e onde a carteira está.
+    Cabeçalho, resultado, Movimento e Em carteira são as MESMAS funções do
+    delta de 4h (:func:`bloco_carteira`); só o "Desde" e a Saúde por rodadas
+    são do quadro.
+    """
+    custo = _custo(spec)
+    rows = _ler(conn, spec)
+    c = carteira(conn, spec, rows)
+    a_dt = datetime.fromtimestamp(int(ate_ms) / 1000, BRT)
+    janela = (f"{(int(ate_ms) - int(desde_ms)) // _H_MS}h até "
+              f"{a_dt.strftime('%H:%M')} BRT")
+    L = _cabecalho(spec, "📋", "Quadro diário", ate_ms, janela) + [""]
+    L += _secao_resultado(conn, spec, rows, c, desde_ms, "Hoje") + [""]
+    L += _secao_movimento(conn, spec, rows, desde_ms, ate_ms) + [""]
+    L += secao_em_carteira(conn, spec, ate_ms) + [""]
+
+    # DESDE — acumulado da série
+    k = _contas_carteira(conn, spec, rows, c)
     fech = [r for r in rows if r["status"] != "OPEN"]
     liq = [_liq(r, custo) for r in fech]
     liqs = sum(1 for r in fech if str(r["status"]).lower() == "liquidacao")
@@ -1016,9 +977,49 @@ def bloco_diario(conn, spec, desde_ms, ate_ms) -> str:
     return "\n".join(L)
 
 
+def _saude_delta(spec, falhas, guarda, venue_alt) -> str:
+    """`✅ Coleta 65/65 · guarda 0`. ⚠️ quando falta moeda ou a guarda barrou
+    alguma entrada; ⚪ quando a run não informou `falhas` ou `guarda` (`None`,
+    delta rodado sozinho) e não há problema conhecido — ausência de
+    informação não é afirmação de que está tudo limpo."""
+    n = len(spec.symbols)
+    coleta = "n/d" if falhas is None else f"{n - len(falhas)}/{n}"
+    g = "n/d" if guarda is None else str(len(guarda))
+    if falhas or guarda:
+        marca = "⚠️"
+    elif falhas is None or guarda is None:
+        marca = "⚪"
+    else:
+        marca = "✅"
+    return f"{marca} Coleta {coleta} · guarda {g}" + _fmt_venue(venue_alt)
+
+
+def bloco_carteira(conn, spec, desde_ms, ate_ms, falhas=None, venue_alt=None,
+                   guarda=None) -> str:
+    """Delta de 4h de uma ficha com `banca_usdt` (layout v2). Puro: só lê o DB.
+
+    A mensagem inteira, cabeçalho incluído. Cabeçalho, resultado
+    (`Na janela` = `realizado` + `aberto`, no centavo), Movimento e Em
+    carteira são as funções do quadro diário, sobre `(desde, ate]`; só a
+    Saúde é daqui (:func:`_saude_delta`). Movimento e Em carteira saem
+    SEMPRE — são o heartbeat. O acumulado (Desde) e as liquidações somadas
+    ficam no quadro diário.
+    """
+    rows = _ler(conn, spec)
+    c = carteira(conn, spec, rows)
+    L = _cabecalho(spec, "⚡", f"Rodada {str(spec.tf).lower()}", ate_ms,
+                   _janela_brt(desde_ms, ate_ms)) + [""]
+    L += _secao_resultado(conn, spec, rows, c, desde_ms, "Na janela",
+                          pct=False) + [""]
+    L += _secao_movimento(conn, spec, rows, desde_ms, ate_ms) + [""]
+    L += secao_em_carteira(conn, spec, ate_ms) + [""]
+    L.append(_saude_delta(spec, falhas, guarda, venue_alt))
+    return "\n".join(L)
+
+
 def build_delta(conn, specs, desde_ms, ate_ms, coleta=None, venue=None,
                 guarda=None) -> str:
-    """Um `bloco_delta` por setup, com a janela no cabeçalho. NÃO levanta.
+    """O delta de 4h de cada ficha ligada. NÃO levanta.
 
     `specs` default é :data:`v10.registro.ATIVOS`, não o REGISTRO inteiro: uma
     ficha desligada reportaria zeros a cada 4h e daria a impressão de estar
@@ -1026,37 +1027,42 @@ def build_delta(conn, specs, desde_ms, ate_ms, coleta=None, venue=None,
 
     `coleta` é ``{setup_id: [símbolos que falharam]}``, montado por
     :func:`v10.runner.main` a partir do que `rodar_todos` devolveu. `None`
-    (delta rodado sozinho) não imprime nada — ausência de informação não é
-    afirmação de que a coleta foi limpa. `venue` é o par disso para a corretora
-    que serviu (``{setup_id: ["SYMBOL@venue", ...]}``), com a mesma leitura da
-    ausência: nada impresso não quer dizer "tudo OKX". `guarda` (mesma forma)
-    traz os símbolos barrados pela guarda de :func:`v10.runner._abrir`.
+    (delta rodado sozinho) não é afirmação de que a coleta foi limpa. `venue`
+    é o par disso para a corretora que serviu (``{setup_id: ["SYMBOL@venue",
+    ...]}``), com a mesma leitura da ausência: nada impresso não quer dizer
+    "tudo OKX". `guarda` (mesma forma) traz os símbolos barrados pela guarda
+    de :func:`v10.runner._abrir`.
 
-    Ficha com ``exit_params["banca_usdt"]`` sai no formato por SEÇÕES
-    (:func:`bloco_carteira`); as demais seguem no de uma linha por evento.
+    Ficha com ``exit_params["banca_usdt"]`` sai como mensagem própria
+    (:func:`bloco_carteira`, com cabeçalho dela). As demais seguem no formato
+    de uma linha por evento, sob o cabeçalho ``[V10Δ]`` com a janela; um
+    bloco que estoura vira linha de erro nesse grupo.
     """
     if specs is None:
         from v10.registro import ATIVOS
         specs = ATIVOS
     if isinstance(specs, dict):
         specs = list(specs.values())
-    L = [f"⚡ <b>[V10Δ]</b> {_data_janela(desde_ms, ate_ms)}"]
+    blocos, linhas = [], []
     for spec in specs:
         sid = getattr(spec, "setup_id", "?")
         try:
             if "banca_usdt" in (getattr(spec, "exit_params", None) or {}):
-                L.append(bloco_carteira(conn, spec, desde_ms, ate_ms,
-                                        falhas=(coleta or {}).get(sid),
-                                        venue_alt=(venue or {}).get(sid),
-                                        guarda=(guarda or {}).get(sid)))
+                blocos.append(bloco_carteira(conn, spec, desde_ms, ate_ms,
+                                             falhas=(coleta or {}).get(sid),
+                                             venue_alt=(venue or {}).get(sid),
+                                             guarda=(guarda or {}).get(sid)))
                 continue
-            L.append(bloco_delta(conn, spec, desde_ms, ate_ms,
-                                 falhas=(coleta or {}).get(sid),
-                                 venue_alt=(venue or {}).get(sid)))
+            linhas.append(bloco_delta(conn, spec, desde_ms, ate_ms,
+                                      falhas=(coleta or {}).get(sid),
+                                      venue_alt=(venue or {}).get(sid)))
         except Exception as e:                    # isolamento: erro visível
-            L.append(f"  · <b>{sid}</b> — ⚠️ delta indisponível: "
-                     f"{type(e).__name__}: {e}")
-    return "\n".join(L)
+            linhas.append(f"  · <b>{sid}</b> — ⚠️ delta indisponível: "
+                          f"{type(e).__name__}: {e}")
+    if linhas or not blocos:
+        blocos.append("\n".join([f"⚡ <b>[V10Δ]</b> "
+                                 f"{_data_janela(desde_ms, ate_ms)}"] + linhas))
+    return "\n\n".join(blocos)
 
 
 # --- marca da janela ---------------------------------------------------------

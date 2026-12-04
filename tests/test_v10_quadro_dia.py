@@ -117,20 +117,20 @@ ESPERADO = [
     "",
     "📌 <b>Movimento</b>",
     "▲ Abriu (1)",
-    "   ABR long · 19:20",
+    "   19:20 ABR long",
     "▼ Fechou (1) · −13,50",
-    "   STP short · stop · −13,50 (parciais +6,75) · −3,0 ATR · 18:20",
+    "   18:20 STP short · stop · −13,50 (parciais +6,75) · −3,0 ATR",
     "◐ Parcial (1) · +6,75",
-    "   PAR long · 50% em +3 ATR · +6,75 · 16:20",
+    "   16:20 PAR long · 50% em +3 ATR · +6,75",
     "",
     "📂 <b>Em carteira · 3 · 🟢 +13,50</b>",
     "<i>ATR desde a entrada · stop −3 · parciais +3 e +6</i>",
     "⚪ OLD long · sem marcação · 2d0h",
     "🟢 PAR long · +4,50 · +1,0 ATR · 1d6h",
     "🟢 ABR long · +9,00 · +1,0 ATR · 2h",
-    "<blockquote expandable>OLD long · entrada 100.0 · stop 90.0 · parciais 0/2",
-    "PAR long · entrada 100.0 · stop 100.0 · parciais 1/2",
-    "ABR long · entrada 100.0 · stop 94.0 · parciais 0/2</blockquote>",
+    "<blockquote expandable>OLD long · entrada 100 · stop 90 · parciais 0/2",
+    "PAR long · entrada 100 · stop 100 · parciais 1/2",
+    "ABR long · entrada 100 · stop 94 · parciais 0/2</blockquote>",
     "",
     "📊 <b>Desde 29/11</b>",
     "Fechados 1 · ganhos 0 · perdas 1 · liquidações 0",
@@ -189,7 +189,7 @@ def _janela(tmp_path, **kw):
 def test_aberta_conhecida_23h_entra_25h_nao_mas_segue_em_carteira(tmp_path):
     est = {"pnl_corrente_pct": 1.0, "fracao_restante": 1.0, "parciais": []}
     txt = _janela(tmp_path / "a", entry_ts=A - 23 * H - BAR, estado=est)
-    assert "▲ Abriu (1)\n   Z long · 30/11 22:20" in txt   # outro dia: com data
+    assert "▲ Abriu (1)\n   30/11 22:20 Z long" in txt   # outro dia: com data
     txt = _janela(tmp_path / "b", entry_ts=A - 25 * H - BAR, estado=est)
     assert "▲ Abriu: nenhuma" in txt
     assert "📂 <b>Em carteira · 1 · 🟢 +4,50</b>" in txt and "\n🟢 Z long · " in txt
@@ -209,7 +209,7 @@ def test_parcial_conhecida_23h_entra_25h_nao(tmp_path):
                 "fracao_restante": 0.5,
                 "parciais": [{"ts_ms": ts, "fracao": 0.5, "preco": 103.0}]}
     txt = _janela(tmp_path / "a", entry_ts=A - 60 * H, estado=est(A - 23 * H - BAR))
-    assert "◐ Parcial (1) · +6,75" in txt and "   Z long · 50% · +6,75" in txt
+    assert "◐ Parcial (1) · +6,75" in txt and "   30/11 22:20 Z long · 50% · +6,75" in txt
     txt = _janela(tmp_path / "b", entry_ts=A - 60 * H, estado=est(A - 25 * H - BAR))
     assert "◐ Parcial: nenhuma" in txt
 
@@ -233,8 +233,12 @@ def test_quadro_diario_e_a_mensagem_do_build_report(tmp_path):
     conn, sp = _banco(tmp_path)
     quadro = relatorio.build_report(conn, NOW, specs=[sp])
     assert quadro.splitlines() == ESPERADO
+    # O delta de 4h é outra mensagem (outro título, sem o "Desde"), com a
+    # MESMA seção Em carteira.
     delta = relatorio.bloco_carteira(conn, sp, D, A)
-    assert "Movimento" not in delta and "Em carteira" not in delta
+    assert "Quadro diário" not in delta and "Desde" not in delta
+    em = "\n".join(relatorio.secao_em_carteira(conn, sp, A))
+    assert em in delta and em in quadro
 
 
 def test_secoes_do_bot_filtram_por_simbolo(tmp_path):
@@ -301,10 +305,11 @@ def test_exemplo_de_0312(tmp_path):
     assert L[0] == "📋 <b>Quadro diário · qui 03/12</b>"  # 03/12/2026 é quinta
     assert L[2] == "<i>24h até 21:20 BRT · valores em USDT</i>"
     assert txt.count("USDT") == 1
-    assert "BLURUSDT" not in txt and "   BLUR short · stop · −27,00 · −3,0 ATR · 17:00" in L
-    assert "   WIF long · liquidação ⚠️ · −85,50 · −4,4 ATR · 09:00" in L
-    assert "   ETH long · 50% em +3 ATR · +9,00 · 13:00" in L
-    assert "stop 0.0311593" in txt and "entrada 0.0345" in txt
+    assert "BLURUSDT" not in txt and "   17:00 BLUR short · stop · −27,00 · −3,0 ATR" in L
+    assert "   09:00 WIF long · liq ⚠️ · −85,50 · −4,4 ATR" in L
+    assert "   13:00 ETH long · 50% em +3 ATR · +9,00" in L
+    # stop calculado com as casas da entrada (0.0311593 -> 0.0312)
+    assert "stop 0.0312" in txt and "entrada 0.0345" in txt
     assert "🟢 PARTI long · +37,83 · +2,6 ATR · 4d12h" in L
     assert "Fechados 3 · ganhos 0 · perdas 3 · liquidações 1" in L
     assert "Realizado −137,25 · stops −60,75 (2)" in L
@@ -349,7 +354,7 @@ def test_hoje_zero_e_branco_e_carteira_vazia(tmp_path):
     assert "<blockquote" not in "\n".join(L) and "📊 <b>Acumulado</b>" in L
 
 
-def test_simbolo_sem_sufixo_e_preco_exato():
+def test_simbolo_sem_sufixo_e_entrada_exata():
     assert relatorio._sym("HYPEUSDT") == "HYPE" and relatorio._sym("USDT") == "USDT"
     assert relatorio._px(0.0311593) == "0.0311593" and relatorio._px(None) == "n/d"
     assert relatorio._sinal(0.004) == "⚪" and relatorio._sinal(-0.006) == "🔴"
@@ -371,19 +376,20 @@ def _um(tmp_path, status, exit_ts):
 
 
 @pytest.mark.parametrize("status,motivo", [("STOP", "stop"),
-                                           ("LIQUIDACAO", "liquidação ⚠️")])
+                                           ("LIQUIDACAO", "liq ⚠️")])
 def test_caso_0312_barra_das_16h_entra_no_delta_e_no_dia(tmp_path, status, motivo):
     conn, sp = _um(tmp_path, status, _ms(2026, 12, 3, 16))
+    linha = f"   17:00 BLUR short · {motivo} · −27,00 · −3,0 ATR"
     delta = relatorio.bloco_carteira(conn, sp, DESDE, ATE).splitlines()
-    assert "1 trades → −27,00 USDT" in delta
+    assert "▼ Fechou (1) · −27,00" in delta and linha in delta
     dia = relatorio.bloco_diario(conn, sp, ATE - 24 * H, ATE)
-    assert f"   BLUR short · {motivo} · −27,00 · −3,0 ATR · 17:00" in dia
+    assert linha in dia
 
 
 def test_caso_0312_barra_das_12h_e_da_janela_anterior(tmp_path):
     conn, sp = _um(tmp_path, "STOP", _ms(2026, 12, 3, 12))
-    assert "0 trades → +0,00 USDT" in relatorio.bloco_carteira(conn, sp, DESDE, ATE)
-    assert "1 trades → −27,00 USDT" in relatorio.bloco_carteira(
+    assert "▼ Fechou: nenhuma" in relatorio.bloco_carteira(conn, sp, DESDE, ATE)
+    assert "▼ Fechou (1) · −27,00" in relatorio.bloco_carteira(
         conn, sp, DESDE - BAR, DESDE)
 
 
@@ -395,19 +401,19 @@ def test_caso_0312_parcial_da_barra_das_16h(tmp_path):
                                  {"ts_ms": _ms(2026, 12, 3, 16), "fracao": 0.5,
                                   "preco": 3120.0, "nivel_atr": 3.0}]})
     conn.commit()
-    assert "Parciais: 1 → +9,00 USDT (1 × 50%)" in relatorio.bloco_carteira(
-        conn, sp, DESDE, ATE)
-    assert "   ETH long · 50% em +3 ATR · +9,00 · 17:00" in relatorio.bloco_diario(
-        conn, sp, ATE - 24 * H, ATE)
+    linha = "   17:00 ETH long · 50% em +3 ATR · +9,00"
+    delta = relatorio.bloco_carteira(conn, sp, DESDE, ATE).splitlines()
+    assert "◐ Parcial (1) · +9,00" in delta and linha in delta
+    assert linha in relatorio.bloco_diario(conn, sp, ATE - 24 * H, ATE).splitlines()
 
 
 def test_fronteira_conhecido_igual_ate_entra_igual_desde_fica_fora(tmp_path):
     conn, sp = _um(tmp_path, "STOP", ATE - BAR)          # conhecido == ATE
-    assert "1 trades" in relatorio.bloco_carteira(conn, sp, DESDE, ATE)
+    assert "▼ Fechou (1)" in relatorio.bloco_carteira(conn, sp, DESDE, ATE)
     conn.execute("UPDATE trades_v10 SET exit_ts=?", (str(DESDE - BAR),))
     conn.commit()                                         # conhecido == DESDE
-    assert "0 trades" in relatorio.bloco_carteira(conn, sp, DESDE, ATE)
-    assert "1 trades" in relatorio.bloco_carteira(conn, sp, DESDE - BAR, DESDE)
+    assert "▼ Fechou: nenhuma" in relatorio.bloco_carteira(conn, sp, DESDE, ATE)
+    assert "▼ Fechou (1)" in relatorio.bloco_carteira(conn, sp, DESDE - BAR, DESDE)
 
 
 def test_janelas_seguidas_cobrem_cada_evento_uma_vez(tmp_path):
@@ -422,8 +428,9 @@ def test_janelas_seguidas_cobrem_cada_evento_uma_vez(tmp_path):
     vistos = 0
     for desde, ate in zip(runs, runs[1:]):
         linha = next(l for l in relatorio.bloco_carteira(
-            conn, sp, desde, ate).splitlines() if " trades → " in l)
-        vistos += int(linha.split(" ")[0])
+            conn, sp, desde, ate).splitlines() if l.startswith("▼ Fechou"))
+        vistos += 0 if linha == "▼ Fechou: nenhuma" else \
+            int(linha.split("(")[1].split(")")[0])
     cobertos = [t for t in eventos if runs[0] < t + BAR <= runs[-1]]
     assert vistos == len(cobertos)
     assert 0 < len(cobertos) < len(eventos)      # há eventos fora, nas duas pontas
