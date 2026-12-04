@@ -141,7 +141,7 @@ def test_trade_filtra_o_simbolo_e_limita_a_5_fechados(tmp_path, monkeypatch):
     txt = bot.cmd_trade("sol", now=NOW, db_path=str(tmp_path / "j.db"))
     assert "📂 <b>Em carteira · 0</b>" in txt
     assert "▼ FECHADOS (últimos 5) (5) · −22,50" in txt
-    assert txt.count("   SOL long · stop · −4,50") == 5
+    assert txt.count(" SOL long · stop · −4,50") == 5
     assert "STP" not in txt and "PAR" not in txt
     assert bot.cmd_trade(None).startswith("Uso:")
 
@@ -181,3 +181,40 @@ def test_falha_no_envio_nao_trava_a_fila(posts, monkeypatch):
     assert novo == 9
     assert enviados[1] == bot.cmd_ajuda()
     assert avisos == ["⚠️ falha interna do bot: ModuleNotFoundError"]
+
+
+# --- formato v2 no bot (04/12) -----------------------------------------------
+@pytest.fixture
+def banco_exemplo(tmp_path, monkeypatch):
+    """O banco do delta de 03/12 (`tests/test_v10_delta_v2.py`) mais uma
+    liquidação antiga, para o resumo por motivo."""
+    from tests.test_v10_delta_v2 import FICHA, _banco, _linha as _linha_v2, _ms
+    conn, sp = _banco(tmp_path)
+    _linha_v2(conn, sp, "WIFUSDT", "LONG", _ms(2026, 12, 1, 0), 1.0,
+              status="LIQUIDACAO", exit_ts=_ms(2026, 12, 2, 8), exit_price=0.81,
+              usdt=-85.5, atr=0.0432)
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(bot, "_fichas", lambda: [FICHA])
+    from tests.test_v10_delta_v2 import ATE
+    from datetime import datetime, timezone
+    return str(tmp_path / "j.db"), datetime.fromtimestamp(ATE / 1000, timezone.utc)
+
+
+def test_trade_mostra_o_simbolo_sem_sufixo(banco_exemplo):
+    path, now = banco_exemplo
+    for arg in ("blur", "BLUR", "BLURUSDT"):
+        txt = bot.cmd_trade(arg, now=now, db_path=path)
+        L = txt.splitlines()
+        assert "BLURUSDT" not in txt
+        assert L[1] == "<i>valores em USDT</i>" and L[2] == "BLUR"
+        assert "🟢 BLUR short · +111,85 · +1,5 ATR · 4d4h" in L
+
+
+def test_fechados_com_a_unidade_e_liquidacao_com_acento(banco_exemplo):
+    path, now = banco_exemplo
+    L = bot.cmd_fechados("7d", now=now, db_path=path).splitlines()
+    assert L[1] == "<i>valores em USDT</i>"
+    assert "   02/12 09:00 WIF long · liq ⚠️ · −85,50 · −4,4 ATR" in L
+    assert L[-1].endswith("por motivo: stop 2 · flip 0 · liquidação 1")
+

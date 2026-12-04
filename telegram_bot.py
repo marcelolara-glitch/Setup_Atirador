@@ -61,6 +61,9 @@ FECHADOS_TETO_D   = 90
 ULTIMOS_FECHADOS  = 5
 
 MSG_DESCONHECIDO  = "Comando não existe mais. Veja /ajuda."
+# Segunda linha das respostas com valores (o único "USDT" delas), como no
+# cabeçalho do quadro diário.
+LINHA_UNIDADE     = "<i>valores em USDT</i>"
 
 MENU = [
     ("status",   "Última rodada do v10, banca e abertas"),
@@ -268,13 +271,13 @@ def _simbolo(arg: str | None) -> str | None:
 
 def cmd_trade(arg: str | None, now: datetime | None = None,
               db_path: str | None = None) -> str:
-    from v10.relatorio import secao_em_carteira, secao_fechadas
+    from v10.relatorio import _sym, secao_em_carteira, secao_fechadas
     sym = _simbolo(arg)
     if not sym:
         return "Uso: /trade SÍMBOLO (ex: /trade SOL)"
 
     def corpo(conn, spec, now, ms):
-        return ([sym] + secao_em_carteira(conn, spec, ms, symbol=sym)
+        return ([LINHA_UNIDADE, _sym(sym)] + secao_em_carteira(conn, spec, ms, symbol=sym)
                 + secao_fechadas(conn, spec, 0, ms,
                                  titulo=f"FECHADOS (últimos {ULTIMOS_FECHADOS})",
                                  symbol=sym, ultimos=ULTIMOS_FECHADOS))
@@ -298,7 +301,7 @@ def cmd_fechados(arg: str | None, now: datetime | None = None,
         return "Uso: /fechados Nd (ex: /fechados 7d; padrão 7, teto 90)"
     return _por_ficha(
         "fechados",
-        lambda conn, spec, now, ms: secao_fechadas(
+        lambda conn, spec, now, ms: [LINHA_UNIDADE] + secao_fechadas(
             conn, spec, ms - n * 86_400_000, ms, titulo=f"FECHADOS {n}d"),
         now, db_path)
 

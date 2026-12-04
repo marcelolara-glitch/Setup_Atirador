@@ -1,14 +1,14 @@
-"""Delta por seções (fichas com `banca_usdt`) e a série `carteira_v10`.
+"""Delta de 4h (fichas com `banca_usdt`, layout v2) e a série `carteira_v10`.
 
 Journal sintético com custo 0 e mão 450 (1 bps = 0,045 USDT), conferido à mão:
 
   janela (T0, T0+4h]. Todo ts de EVENTO é a hora de ABERTURA da barra (como
   a OKX carimba); o evento fica conhecido no fechamento, ts + 4h. Por isso os
   eventos "dentro" estão em (T0−4h, T0] (`_conhecido_ms`, correção de 03/12).
-  FECHADAS na janela         bps      USDT
+  FECHOU na janela           bps      USDT
     S1 SHORT stop           -300    -13,50
     S2 SHORT flip           +500    +22,50   (parcial 25% @94 NA janela: já
-                                               dentro do trade, fora de Parciais)
+                                               dentro do trade, fora de Parcial)
     S3 SHORT flip           +100     +4,50
     L1 LONG  stop            +50     +2,25   (parcial 50% @106 = +3% realizado;
                                                resto 0,5 no stop a -5% -> perna
@@ -16,12 +16,12 @@ Journal sintético com custo 0 e mão 450 (1 bps = 0,045 USDT), conferido à mã
     L2 LONG  liquidacao    -2000    -90,00
     -> 5 trades -74,25 · Short 3 +13,50 · Long 2 -87,75
   fechada ANTES (exit = T0−4h, conhecida em T0)  L0 LONG stop -100 -4,50  (fora: janela semiaberta)
-  ABERTAS
+  EM CARTEIRA
     O1 LONG  parcial 50% @103 na janela (+150 bps -> +6,75); resto 0,5 @102 -> +4,50
     O2 SHORT parcial 50% @97 ANTES     (+150 bps -> +6,75); resto 0,5 @104 -> -9,00
     O3 LONG  sem parcial, -1%                                         -> -4,50
     -> 3 posições -9,00 · Short 1 -9,00 · Long 2 +0,00
-  PARCIAIS na janela, só de quem segue aberto: O1 (50%) = 1 -> +6,75
+  PARCIAL na janela, só de quem segue aberto: O1 (50%) = 1 -> +6,75
   REALIZADO = fechadas (-74,25 - 4,50) + parciais das abertas (6,75 + 6,75) = -65,25
   BANCA = 10.000 - 65,25 - 9,00 = 9.925,75 (-0,7%)
   STOPS = só a perna do stop: S1 -13,50 + L1 -11,25 + L0 -4,50 = -29,25 (3)
@@ -100,25 +100,38 @@ def test_secoes_conferidas_a_mao(tmp_path):
     _journal(conn, sp)
     txt = relatorio.bloco_carteira(conn, sp, T0, T0 + BAR, falhas=[],
                                    guarda=["XLMUSDT"])
+    # Sem `carteira_v10` antes da janela: partida = banca inicial, então
+    # "Na janela" = REALIZADO + ABERTO do docstring.
     esperado = [
-        "kis_teste_4h · paper · banca 10.000 · mão 450 · 5x",
-        "━━━━━━ FECHADAS NA JANELA ━━━━━━",
-        "5 trades → −74,25 USDT",
-        "   Short 3 → +13,50 · stop 1 · flip 2",
-        "   Long  2 → −87,75 · stop 1 · flip 0 · liquidacao 1",
-        "Parciais: 1 → +6,75 USDT (1 × 50%)",
-        "━━━━━━ ABERTAS ━━━━━━",
-        "3 posições → −9,00 USDT (não realizado)",
-        "   Short 1 → −9,00",
-        "   Long  2 → +0,00",
-        "━━━━━━ CARTEIRA ━━━━━━",
-        "Banca: 9.925,75 USDT (−0,7%)",
-        "Realizado acumulado: −65,25 USDT",
-        "Stops acumulados: −29,25 USDT (3 stops)",
-        "Exposição 0,1× · margem 180 USDT",
-        "Rebaixamento: atual 0,7% · máximo 0,7%",
-        "━━━━━━ SAÚDE ━━━━━━",
-        "Coleta 65/65 · guarda 1 · liquidações 1",
+        "⚡ <b>Rodada 4h · ter 14/11</b>",
+        "kis_teste_4h · paper · 5x",
+        "<i>17:00 → 21:00 BRT · valores em USDT</i>",
+        "",
+        "💰 <b>Banca 9.925,75</b> (−0,7%)",
+        "🔴 Na janela −74,25",
+        "realizado −65,25 · aberto −9,00",
+        "",
+        "📌 <b>Movimento</b>",
+        "▲ Abriu: nenhuma",
+        "▼ Fechou (5) · −74,25",
+        "   19:00 L1 long · stop · +2,25 (parciais +13,50) · ATR n/d",
+        "   19:00 L2 long · liq ⚠️ · −90,00 · ATR n/d",
+        "   19:00 S1 short · stop · −13,50 · ATR n/d",
+        "   19:00 S2 short · flip · +22,50 (parciais +6,75) · ATR n/d",
+        "   21:00 S3 short · flip · +4,50 · ATR n/d",
+        "◐ Parcial (1) · +6,75",
+        "   18:00 O1 long · 50% · +6,75",
+        "",
+        "📂 <b>Em carteira · 3 · 🔴 −9,00</b>",
+        "<i>ATR desde a entrada</i>",
+        "🟢 O1 long · +4,50 · ATR n/d · 1d16h",
+        "🔴 O2 short · −9,00 · ATR n/d · 1d16h",
+        "🔴 O3 long · −4,50 · ATR n/d · 1d16h",
+        "<blockquote expandable>O1 long · entrada 100 · stop n/d · parciais 1/0",
+        "O2 short · entrada 100 · stop n/d · parciais 1/0",
+        "O3 long · entrada 100 · stop n/d · parciais 0/0</blockquote>",
+        "",
+        "⚠️ Coleta 65/65 · guarda 1",
     ]
     assert txt.splitlines() == esperado
 
@@ -130,12 +143,22 @@ def _so_um(tmp_path, sym, direction, **kw):
     return relatorio.bloco_carteira(conn, sp, T0, T0 + BAR).splitlines()
 
 
-def test_parcial_de_trade_fechado_na_janela_nao_aparece_em_parciais(tmp_path):
+def _dia(tmp_path, sym, direction, **kw):
+    """Acumulado (stops, liquidações, rebaixamento): mora no "Desde" do
+    quadro diário desde o delta v2 (04/12)."""
+    conn, sp = connect(str(tmp_path / "j.db")), _spec()
+    _linha(conn, sp, sym, direction, **kw)
+    conn.commit()
+    return relatorio.bloco_diario(conn, sp, T0 + BAR - 24 * H,
+                                  T0 + BAR).splitlines()
+
+
+def test_parcial_de_trade_fechado_na_janela_nao_aparece_em_parcial(tmp_path):
     est = {"parciais": [{"ts_ms": T0 + H - BAR, "fracao": 0.5, "preco": 103.0}]}
     L = _so_um(tmp_path, "X", "LONG", status="FLIP", exit_ts=T0 + 2 * H - BAR,
                bps=250, estado=est)
-    assert "Parciais: 0" in L
-    assert "1 trades → +11,25 USDT" in L            # a parcial está aqui dentro
+    assert "◐ Parcial: nenhuma" in L
+    assert "▼ Fechou (1) · +11,25" in L             # a parcial está aqui dentro
 
 
 def test_parcial_de_trade_que_fecha_depois_da_janela_aparece(tmp_path):
@@ -143,35 +166,37 @@ def test_parcial_de_trade_que_fecha_depois_da_janela_aparece(tmp_path):
     est = {"parciais": [{"ts_ms": T0 + H - BAR, "fracao": 0.5, "preco": 103.0}]}
     L = _so_um(tmp_path, "X", "LONG", status="FLIP", exit_ts=T0 + BAR,
                bps=250, estado=est)
-    assert "Parciais: 1 → +6,75 USDT (1 × 50%)" in L
+    assert "◐ Parcial (1) · +6,75" in L
 
 
 def test_stop_depois_de_parcial_conta_so_a_perna_do_stop(tmp_path):
     # Parcial 50% a +3%, resto no stop a -5%: trade +0,5% (+2,25), perna -11,25.
     est = {"fracao_restante": 0.5, "pnl_realizado_pct": 3.0,
            "parciais": [{"ts_ms": T0 - 1 - BAR, "fracao": 0.5, "preco": 106.0}]}
-    L = _so_um(tmp_path, "X", "LONG", status="STOP", exit_ts=T0 + H - BAR, bps=50,
-               estado=est)
-    assert "Stops acumulados: −11,25 USDT (1 stops)" in L
-    assert "1 trades → +2,25 USDT" in L
+    kw = dict(status="STOP", exit_ts=T0 + H - BAR, bps=50, estado=est)
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    assert "Realizado +2,25 · stops −11,25 (1)" in _dia(tmp_path / "a", "X",
+                                                        "LONG", **kw)
+    assert "▼ Fechou (1) · +2,25" in _so_um(tmp_path / "b", "X", "LONG", **kw)
 
 
 def test_liquidacao_fica_fora_dos_stops(tmp_path):
-    L = _so_um(tmp_path, "X", "LONG", status="LIQUIDACAO", exit_ts=T0 + H - BAR,
-               bps=-2000)
-    assert "Stops acumulados: +0,00 USDT (0 stops)" in L
-    assert L[-1].endswith("liquidações 1")
+    L = _dia(tmp_path, "X", "LONG", status="LIQUIDACAO", exit_ts=T0 + H - BAR,
+             bps=-2000)
+    assert "Realizado −90,00 · stops +0,00 (0)" in L
+    assert "Fechados 1 · ganhos 0 · perdas 1 · liquidações 1" in L
 
 
 def test_nome_de_exibicao_fora_da_ficha(tmp_path):
     from v10.registro import KIS_3489_FINAL_4H as F
     conn = connect(str(tmp_path / "j.db"))
     sp = _spec(setup_id=F.setup_id)
-    assert relatorio.bloco_carteira(conn, sp, T0, T0 + BAR).startswith(
-        "KIS 34/89 4h · paper")
+    assert relatorio.bloco_carteira(conn, sp, T0, T0 + BAR).splitlines()[1] == \
+        "KIS 34/89 4h · paper · 5x"
     # Sem entrada no dicionário: o setup_id.
-    assert relatorio.bloco_carteira(conn, _spec(), T0, T0 + BAR).startswith(
-        "kis_teste_4h · paper")
+    assert relatorio.bloco_carteira(conn, _spec(), T0, T0 + BAR).splitlines()[1] \
+        .startswith("kis_teste_4h · paper")
 
 
 def test_parcial_paga_custo_so_da_sua_fracao(tmp_path):
@@ -199,18 +224,19 @@ def test_rebaixamento_sai_da_serie_carteira_v10(tmp_path):
         conn.execute("INSERT INTO carteira_v10 VALUES (?,?,?,?,?,?,?,?)",
                      (T0 + i, sp.setup_id, sp.config_hash, 10000, b - 10000, 0, 0, 0))
     conn.commit()
-    txt = relatorio.bloco_carteira(conn, sp, T0, T0 + BAR)
-    assert "Rebaixamento: atual 7,4% · máximo 10,0%" in txt
+    txt = relatorio.bloco_diario(conn, sp, T0 + BAR - 24 * H, T0 + BAR)
+    assert "Rebaixamento 7,4% · máx 10,0%" in txt
 
 
 def test_sem_evento_secoes_zeradas_e_heartbeat_completo(tmp_path):
     conn, sp = connect(str(tmp_path / "j.db")), _spec()
-    txt = relatorio.bloco_carteira(conn, sp, T0, T0 + BAR)
-    for linha in ("0 trades → +0,00 USDT", "Parciais: 0",
-                  "0 posições → +0,00 USDT (não realizado)",
-                  "Banca: 10.000,00 USDT (+0,0%)", "Stops acumulados: +0,00 USDT (0 stops)",
-                  "Coleta n/d · guarda n/d · liquidações 0"):
-        assert linha in txt.splitlines()
+    L = relatorio.bloco_carteira(conn, sp, T0, T0 + BAR).splitlines()
+    for linha in ("💰 <b>Banca 10.000,00</b> (+0,0%)", "⚪ Na janela +0,00",
+                  "realizado +0,00 · aberto +0,00", "▲ Abriu: nenhuma",
+                  "▼ Fechou: nenhuma", "◐ Parcial: nenhuma",
+                  "📂 <b>Em carteira · 0</b>", "nenhuma posição"):
+        assert linha in L
+    assert L[-1] == "⚪ Coleta n/d · guarda n/d"
 
 
 def test_formato_brasileiro():
@@ -224,9 +250,17 @@ def test_build_delta_despacha_so_quem_tem_banca(tmp_path):
     conn = connect(str(tmp_path / "j.db"))
     velha = _spec(setup_id="velha_4h", exit_params={})
     txt = relatorio.build_delta(conn, [velha, _spec()], T0, T0 + BAR)
-    assert "velha_4h</b> — sem eventos" in txt          # formato antigo
-    assert "━━━━━━ CARTEIRA ━━━━━━" in txt               # formato novo
-    assert txt.splitlines()[0].endswith(" BRT")
+    assert txt.startswith("⚡ <b>Rodada 4h · ")            # formato novo
+    assert "\n📂 <b>Em carteira · 0</b>" in txt
+    assert "velha_4h</b> — sem eventos" in txt          # formato antigo, sob
+    antigo = txt.split("\n\n")[-1].splitlines()           # o cabeçalho dele
+    assert antigo[0].startswith("⚡ <b>[V10Δ]</b> ") and antigo[0].endswith(" BRT")
+
+
+def test_build_delta_so_com_banca_nao_tem_o_cabecalho_antigo(tmp_path):
+    txt = relatorio.build_delta(connect(str(tmp_path / "j.db")), [_spec()],
+                                T0, T0 + BAR)
+    assert "[V10Δ]" not in txt and "━" not in txt
 
 
 def test_ficha_desligada_fora_do_delta_padrao(tmp_path):
@@ -249,7 +283,7 @@ def test_sem_envio_loga_nao_envia_nao_avanca_marca(tmp_path, caplog):
             now=datetime.fromtimestamp((T0 + BAR) / 1000, timezone.utc),
             send_fn=_explode, specs=[_spec()], db_path=db, log=QUIET,
             sem_envio=True)
-    assert ok is False and "━━━━━━ SAÚDE ━━━━━━" in msg
+    assert ok is False and msg.endswith("⚪ Coleta n/d · guarda n/d")
     c = connect(db)
     assert relatorio.ler_marca(c) is None
     c.close()
