@@ -127,7 +127,7 @@ def test_posicoes_e_a_secao_em_carteira(banco):
     txt = bot.cmd_posicoes(now=NOW, db_path=path)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
-    assert txt.splitlines()[1:] == relatorio.secao_em_carteira(conn, sp, A)
+    assert txt.split("\n", 1)[1] == "\n".join(relatorio.secao_em_carteira(conn, sp, A))
 
 
 def test_trade_filtra_o_simbolo_e_limita_a_5_fechados(tmp_path, monkeypatch):
@@ -139,16 +139,16 @@ def test_trade_filtra_o_simbolo_e_limita_a_5_fechados(tmp_path, monkeypatch):
     conn.close()
     monkeypatch.setattr(bot, "_fichas", lambda: [sp])
     txt = bot.cmd_trade("sol", now=NOW, db_path=str(tmp_path / "j.db"))
-    assert "EM CARTEIRA (0)" in txt
-    assert "FECHADOS (últimos 5) (5) → −22,50 USDT" in txt
-    assert txt.count("▼ SOLUSDT") == 5
+    assert "📂 <b>Em carteira · 0</b>" in txt
+    assert "▼ FECHADOS (últimos 5) (5) · −22,50" in txt
+    assert txt.count("   SOL long · stop · −4,50") == 5
     assert "STP" not in txt and "PAR" not in txt
     assert bot.cmd_trade(None).startswith("Uso:")
 
 
 def test_fechados_padrao_7d_e_teto_90(banco):
     path, _ = banco
-    assert "FECHADOS 7d (1) → −13,50 USDT" in bot.cmd_fechados(None, NOW, path)
+    assert "▼ FECHADOS 7d (1) · −13,50" in bot.cmd_fechados(None, NOW, path)
     assert "FECHADOS 90d" in bot.cmd_fechados("365d", NOW, path)
     assert bot.cmd_fechados("abc", NOW, path).startswith("Uso:")
 
