@@ -1552,9 +1552,37 @@ Pergunta da frente: um setup de reversão à média que só opera em mercado "se
   - Persistência mês a mês e ligação com o P&L mensal do KIS: nenhuma das 12 correlações passa do valor crítico.
 - Decisão (Marcelo, 30/11): frente lateral encerrada, grid incluído. Reversão entre moedas sem frente aberta.
   
+## 2026-12-02 a 04/12 — TELEGRAM REFEITO; LIQUIDAÇÃO A 5x (sandbox)
+ 
+- Telegram (PRs #177 e #178, pull em `4ba86b2`; #179, merge `0c3ec76`; #180, merge `297ac6f`):
+  - #177: o quadro diário passa a mostrar o dia: resultado (realizado e aberto), abertas, fechadas, parciais e carteira.
+  - #178: bot no v10 com 6 comandos (`/status`, `/quadro`, `/posicoes`, `/trade`, `/fechados`, `/ajuda`), lendo o banco só para leitura. Saem os 13 comandos do v8/v9, inclusive `/scan` e `/analisar`, que disparavam o scanner desligado no GitHub Actions.
+  - #179: o bot roda na `.venv`. Em 02/12 ele ficou mudo, porque o Python do sistema não tem `pandas` e a primeira mensagem travava a fila. Agora uma falha no envio vira aviso e a fila segue.
+  - #180: quadro diário v2, no layout aprovado pelo Marcelo em 03/12 (carteira por idade, posição em ATR, preço como vem do dado).
+- Defeito corrigido no #180: desde a ligação, nenhuma fechada, liquidação ou parcial aparecia no delta de 4h. O evento é carimbado com a abertura da barra (padrão da OKX) e gravado na run seguinte, depois do início da janela. Agora conta a hora de fechamento da barra. As contas acumuladas (realizado, stops, liquidações) sempre estiveram certas.
+- Forward: primeira liquidação (PARTIUSDT long, em −2,7 ATR, antes do stop). BLURUSDT short aberto com stop 48% acima da entrada (ATR da entrada = 16% do preço), além da liquidação a 5x (~19%).
+- 04/12 — `liquidacao_kis` (sandbox `f7f6da2`, log `liquidacao_kis_run_20261204_1306`). Números: `research/scratch.md` (sandbox), linha de 04/12.
+  - A liquidação a 5x atinge cerca de 2% dos trades em H1 e H2, e nenhum no NOVO.
+  - A cruzada fica à frente da isolada no total, mas a diferença está em 4 a 5 trades: pico, não platô.
+  - "Pular a entrada" tem sinal oposto em H1 e H2: é ruído.
+  - Decisão sobre a margem: pendente.
+- Sandbox: o merge de `claude/upbeat-bohr-1buklp` (`f9beee2`) trouxe o `reversao_vr` e as linhas de 29 e 30/11 do scratch.
+  
 ## PENDENTES (pré-registrados)
-- Conferir a primeira mensagem real do Telegram contra `trades_v10` e `carteira_v10`, quando sair o primeiro trade.
-- `research/scratch.md` (sandbox): gravar as linhas de 29/11 (`lateral_desvio`) e 30/11 (`reversao_vr`) (briefing de 30/11 ao Code).
+- Margem do forward, isolada × cruzada: decisão do Marcelo (scratch 04/12). O claude.ai recomenda manter a isolada a 5x: o ganho da cruzada é pequeno e frágil, e o custo dela (perda maior por trade, cascata dentro da barra) aparece quando o mercado quebra.
+- Teste a fazer: mão pelo risco do stop (risco fixo em USD por trade, comparado no mesmo rebaixamento máximo). Ressalva do Marcelo: a mão muda a cada trade, o que tira do padrão do setup e complica a leitura de performance.
+- Telegram, para terminar a formatação:
+  - delta de 4h no layout v2 (esboço de 03/12, aguarda aprovação);
+  - stop calculado com as mesmas casas da entrada, sem o ".0" final;
+  - "USDT" no cabeçalho e acento em "liquidação" em `/fechados` e `/trade`;
+  - linhas de "Fechou" mais curtas (hora no começo, "liq").
+- Cron do quadro diário: cobre 21:20 → 21:20 BRT. Para o dia de calendário, `20 3 * * *`. Decisão do Marcelo.
+- Conferir a primeira mensagem real do Telegram contra `trades_v10` e `carteira_v10`. Em 03/12 a soma bateu (hoje = realizado + aberto; 4 fechados = 2 stops + 1 flip + 1 liquidação), mas a conferência trade a trade contra o banco não foi feita.
+- `candles_v9.db` termina em 22/11: a janela FORWARD do backtest não roda, e a conferência do PARTIUSDT ficou pendente.
+- `bloco_delta` (fichas desligadas) ainda filtra eventos pela abertura da barra. Só importa se alguma ficha voltar.
+- `carteira.liquidacao` não devolve `liq_ts`. O `liquidacao_kis` tem uma cópia da regra (para com erro se discordar).
+- `GITHUB_TOKEN` e `GITHUB_REPOSITORY` ainda aparecem em `deploy/install.sh` e no `README-vm.md`. O bot não usa mais.
+- CLAUDE.md do repo vencido na divisão de papéis (vale a seção "Papéis" das instruções do Projeto).
 - KIS em tempos maiores: Marcelo decide se a frente fecha.
 - Setups novos: trio Supertrend (Hull Suite, AlphaTrend, Pivot Point SuperTrend), par assimétrico, lista pessoal do Marcelo.
 - Parada de H2 do candidato (201 dias abaixo do pico no 4h; 91 a 118 dias no 8h e no 12h): entrada ou mercado. A frente lateral (encerrada em 30/11) não resolveu. Sem frente aberta.
@@ -1564,7 +1592,6 @@ Pergunta da frente: um setup de reversão à média que só opera em mercado "se
 - VM: memória (swap 841/1023 MB em 14/11; rodada 1h do `lateral_desvio` abortou em 301 MiB em 29/11); disco com os journals antigos — limpeza só se ficar crítico (decisão de 25/11).
 - Auditoria de indexação posicional (replay/sweep/null_model).
 - Hardening do juice (contiguidade por timestamp).
-- Higiene de logs v8.
-- `kis_grade` nomeia os arquivos por minuto: duas rodadas no mesmo minuto se sobrescrevem em silêncio. (Os instrumentos de 29 e 30/11 já usam segundos.)
+- Higiene de logs v8 (8.665 logs antigos na pasta de produção, vistos em 02/12).
+- `kis_grade` nomeia os arquivos por minuto: duas rodadas no mesmo minuto se sobrescrevem em silêncio. (Os instrumentos de 29 e 30/11 e o de 04/12 já usam segundos.)
 - `kis_grade`, carteira sem teto: os "dias abaixo do pico" de um período passam da duração dele (1D H1: 504 dias em um período de 1 ano), porque a carteira segue até o último trade fechar. Conferir antes de usar esse número como medida.
- 
