@@ -2,7 +2,9 @@
 
 Journal sintético com custo 0 e mão 450 (1 bps = 0,045 USDT), conferido à mão:
 
-  janela (T0, T0+4h]
+  janela (T0, T0+4h]. Todo ts de EVENTO é a hora de ABERTURA da barra (como
+  a OKX carimba); o evento fica conhecido no fechamento, ts + 4h. Por isso os
+  eventos "dentro" estão em (T0−4h, T0] (`_conhecido_ms`, correção de 03/12).
   FECHADAS na janela         bps      USDT
     S1 SHORT stop           -300    -13,50
     S2 SHORT flip           +500    +22,50   (parcial 25% @94 NA janela: já
@@ -13,7 +15,7 @@ Journal sintético com custo 0 e mão 450 (1 bps = 0,045 USDT), conferido à mã
                                                -250 bps = -11,25)
     L2 LONG  liquidacao    -2000    -90,00
     -> 5 trades -74,25 · Short 3 +13,50 · Long 2 -87,75
-  fechada ANTES (exit = T0)  L0 LONG stop -100 -4,50  (fora: janela semiaberta)
+  fechada ANTES (exit = T0−4h, conhecida em T0)  L0 LONG stop -100 -4,50  (fora: janela semiaberta)
   ABERTAS
     O1 LONG  parcial 50% @103 na janela (+150 bps -> +6,75); resto 0,5 @102 -> +4,50
     O2 SHORT parcial 50% @97 ANTES     (+150 bps -> +6,75); resto 0,5 @104 -> -9,00
@@ -75,20 +77,20 @@ def _aberta(fr_rest, realizado_pct, ret_resto_pct, parciais=()):
 
 
 def _journal(conn, sp):
-    dentro = T0 + 2 * H
+    dentro = T0 + 2 * H - BAR
     _linha(conn, sp, "S1", "SHORT", status="STOP", exit_ts=dentro, bps=-300)
     _linha(conn, sp, "S2", "SHORT", status="FLIP", exit_ts=dentro, bps=500,
-           estado={"parciais": [{"ts_ms": T0 + H, "fracao": 0.25, "preco": 94.0}]})
-    _linha(conn, sp, "S3", "SHORT", status="FLIP", exit_ts=T0 + BAR, bps=100)
+           estado={"parciais": [{"ts_ms": T0 + H - BAR, "fracao": 0.25, "preco": 94.0}]})
+    _linha(conn, sp, "S3", "SHORT", status="FLIP", exit_ts=T0, bps=100)
     _linha(conn, sp, "L1", "LONG", status="STOP", exit_ts=dentro, bps=50,
            estado={"fracao_restante": 0.5, "pnl_realizado_pct": 3.0,
-                   "parciais": [{"ts_ms": T0 + H, "fracao": 0.5, "preco": 106.0}]})
+                   "parciais": [{"ts_ms": T0 + H - BAR, "fracao": 0.5, "preco": 106.0}]})
     _linha(conn, sp, "L2", "LONG", status="LIQUIDACAO", exit_ts=dentro, bps=-2000)
-    _linha(conn, sp, "L0", "LONG", status="STOP", exit_ts=T0, bps=-100)
+    _linha(conn, sp, "L0", "LONG", status="STOP", exit_ts=T0 - BAR, bps=-100)
     _linha(conn, sp, "O1", "LONG", estado=_aberta(0.5, 1.5, 2.0,
-                                                  [(T0 + H, 0.5, 103.0)]))
+                                                  [(T0 + H - BAR, 0.5, 103.0)]))
     _linha(conn, sp, "O2", "SHORT", estado=_aberta(0.5, 1.5, -4.0,
-                                                   [(T0 - 1, 0.5, 97.0)]))
+                                                   [(T0 - 1 - BAR, 0.5, 97.0)]))
     _linha(conn, sp, "O3", "LONG", estado=_aberta(1.0, 0.0, -1.0))
     conn.commit()
 
@@ -129,8 +131,8 @@ def _so_um(tmp_path, sym, direction, **kw):
 
 
 def test_parcial_de_trade_fechado_na_janela_nao_aparece_em_parciais(tmp_path):
-    est = {"parciais": [{"ts_ms": T0 + H, "fracao": 0.5, "preco": 103.0}]}
-    L = _so_um(tmp_path, "X", "LONG", status="FLIP", exit_ts=T0 + 2 * H,
+    est = {"parciais": [{"ts_ms": T0 + H - BAR, "fracao": 0.5, "preco": 103.0}]}
+    L = _so_um(tmp_path, "X", "LONG", status="FLIP", exit_ts=T0 + 2 * H - BAR,
                bps=250, estado=est)
     assert "Parciais: 0" in L
     assert "1 trades → +11,25 USDT" in L            # a parcial está aqui dentro
@@ -138,8 +140,8 @@ def test_parcial_de_trade_fechado_na_janela_nao_aparece_em_parciais(tmp_path):
 
 def test_parcial_de_trade_que_fecha_depois_da_janela_aparece(tmp_path):
     # Fechou DEPOIS do fim da janela: no fim dela ainda estava aberto.
-    est = {"parciais": [{"ts_ms": T0 + H, "fracao": 0.5, "preco": 103.0}]}
-    L = _so_um(tmp_path, "X", "LONG", status="FLIP", exit_ts=T0 + 2 * BAR,
+    est = {"parciais": [{"ts_ms": T0 + H - BAR, "fracao": 0.5, "preco": 103.0}]}
+    L = _so_um(tmp_path, "X", "LONG", status="FLIP", exit_ts=T0 + BAR,
                bps=250, estado=est)
     assert "Parciais: 1 → +6,75 USDT (1 × 50%)" in L
 
@@ -147,15 +149,15 @@ def test_parcial_de_trade_que_fecha_depois_da_janela_aparece(tmp_path):
 def test_stop_depois_de_parcial_conta_so_a_perna_do_stop(tmp_path):
     # Parcial 50% a +3%, resto no stop a -5%: trade +0,5% (+2,25), perna -11,25.
     est = {"fracao_restante": 0.5, "pnl_realizado_pct": 3.0,
-           "parciais": [{"ts_ms": T0 - 1, "fracao": 0.5, "preco": 106.0}]}
-    L = _so_um(tmp_path, "X", "LONG", status="STOP", exit_ts=T0 + H, bps=50,
+           "parciais": [{"ts_ms": T0 - 1 - BAR, "fracao": 0.5, "preco": 106.0}]}
+    L = _so_um(tmp_path, "X", "LONG", status="STOP", exit_ts=T0 + H - BAR, bps=50,
                estado=est)
     assert "Stops acumulados: −11,25 USDT (1 stops)" in L
     assert "1 trades → +2,25 USDT" in L
 
 
 def test_liquidacao_fica_fora_dos_stops(tmp_path):
-    L = _so_um(tmp_path, "X", "LONG", status="LIQUIDACAO", exit_ts=T0 + H,
+    L = _so_um(tmp_path, "X", "LONG", status="LIQUIDACAO", exit_ts=T0 + H - BAR,
                bps=-2000)
     assert "Stops acumulados: +0,00 USDT (0 stops)" in L
     assert L[-1].endswith("liquidações 1")
@@ -281,10 +283,9 @@ def test_quadro_diario_padrao_so_fichas_ligadas(tmp_path):
     txt = relatorio.build_report(connect(str(tmp_path / "j.db")), now)
     for sid in desligadas:
         assert sid not in txt
-    assert "[V10] quadro diário" in txt
-    assert "KIS 34/89 4h · paper" in txt
-    assert txt.splitlines()[0] == ("📋 <b>[V10] quadro diário</b> "
-                                   "27/11 21:20 → 28/11 21:20 BRT")
+    assert txt.splitlines()[:3] == [
+        "📋 <b>Quadro diário · sáb 28/11</b>", "KIS 34/89 4h · paper · 5x",
+        "<i>24h até 21:20 BRT · valores em USDT</i>"]
 
 
 def _ms(*a):
@@ -303,15 +304,15 @@ def test_quadro_diario_janela_de_24h(tmp_path):
     conn, sp = connect(str(tmp_path / "j.db")), _spec()
     now = datetime(2026, 11, 29, 0, 20, tzinfo=timezone.utc)
     ate = int(now.timestamp() * 1000)
-    _linha(conn, sp, "VELHA", "SHORT", status="STOP", exit_ts=ate - 25 * H,
+    _linha(conn, sp, "VELHA", "SHORT", status="STOP", exit_ts=ate - 29 * H,
            bps=-300, entry_ts=ate - 40 * H)
     conn.commit()
     txt = relatorio.build_report(conn, now, specs=[sp])
-    assert txt.splitlines()[0].startswith("📋 <b>[V10] quadro diário</b> ")
-    assert "FECHADAS NO DIA (0) → +0,00 USDT" in txt    # 25h atrás: fora
-    _linha(conn, sp, "NOVA", "LONG", status="STOP", exit_ts=ate - 23 * H,
+    assert txt.splitlines()[0].startswith("📋 <b>Quadro diário · ")
+    assert "▼ Fechou: nenhuma" in txt     # conhecida 25h atrás: fora
+    _linha(conn, sp, "NOVA", "LONG", status="STOP", exit_ts=ate - 27 * H,
            bps=-100, entry_ts=ate - 30 * H)
     conn.commit()
     txt = relatorio.build_report(conn, now, specs=[sp])
-    assert "FECHADAS NO DIA (1) → −4,50 USDT" in txt    # 23h atrás: dentro
-    assert "Rodadas no dia: 0/6 · liquidações 0" in txt
+    assert "▼ Fechou (1) · −4,50" in txt  # conhecida 23h atrás: dentro
+    assert "⚠️ Rodadas 0/6" in txt
