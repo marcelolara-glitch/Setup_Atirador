@@ -22,6 +22,9 @@
 #   das_n_barras.
 # - `if t <= ocupado: continue` removido em trava: test_trava_ignora_sinal_
 #   com_posicao_aberta.
+# - `pool = pools_p[qi]` -> `pool = np.concatenate(pools_p)` em sorteia
+#   (placebo volta a sortear sem quintil de ATR15): test_placebo_sorteia_so_
+#   do_quintil_de_atr_do_sinal.
 import math
 
 import numpy as np
@@ -261,3 +264,32 @@ def test_metricas_basicas():
 def test_grade_tem_26_variantes_e_36_celulas():
     assert len(ig._variantes(list(ig.FAMILIAS))) == 26
     assert ig.NC == 36
+
+
+# ---- placebo casado por quintil de ATR15 ------------------------------------
+def test_placebo_sorteia_so_do_quintil_de_atr_do_sinal():
+    rng = np.random.default_rng(11)
+    n = 4000
+    ts = T0 + np.arange(n, dtype=np.int64) * BAR            # tudo em H1
+    vol = np.where((np.arange(n) // 400) % 2, 0.008, 0.001)  # calmo/agitado
+    c = 100 * np.exp(np.cumsum(rng.normal(0, 1, n) * vol))
+    o = np.r_[100.0, c[:-1]]
+    h = np.maximum(o, c) * (1 + vol / 2)
+    l = np.minimum(o, c) * (1 - vol / 2)
+    cols = {"ts": ts, "open": o, "high": h, "low": l, "close": c,
+            "volume": np.ones(n)}
+    fx = ig.faixas(int(ts[-1]) + BAR)
+    pre = ig.prepara_moeda(cols, fx)
+    q, pools = pre["qatr"], pre["pools_q"][0]
+    tam = [len(p) for p in pools]
+    assert min(tam) > 0.18 * sum(tam) and max(tam) < 0.22 * sum(tam)
+    # sinais so em barras de ATR alto (quintil 4)
+    sinais = rng.choice(pools[4], 60, replace=False)
+    cmax = np.bincount(q[sinais], minlength=ig.NQ)
+    assert cmax.tolist() == [0, 0, 0, 0, 60]
+    Rq = ig.sorteia(pools, cmax, np.random.default_rng(1), 200)
+    assert all(R is None for R in Rq[:4])
+    assert Rq[4].shape == (200, 60)
+    assert (q[Rq[4]] == 4).all()
+    rel = pre["atr"] / c
+    assert rel[Rq[4]].min() >= rel[pools[3]].max()

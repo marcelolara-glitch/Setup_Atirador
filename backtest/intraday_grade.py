@@ -33,11 +33,14 @@
 # t+1 (a ordem viveu ali). Sinal que chega ocupado e ignorado.
 #
 # PLACEBO por variante x celula: 200 sorteios; em cada um, o mesmo numero de
-# sinais ACEITOS da variante por (moeda, periodo, direcao), em barras
-# elegiveis sorteadas (com reposicao) do mesmo periodo e moeda, mesma
-# execucao e mesma celula, sem trava. Os indices sorteados por (variante,
-# moeda, periodo, direcao) sao os mesmos nas 36 celulas (cada celula usa o
-# prefixo do tamanho dela). Metrica comparada: bps liquidos medios por trade
+# sinais ACEITOS da variante por (moeda, periodo, direcao, quintil de ATR15
+# relativo), em barras elegiveis sorteadas (com reposicao) da mesma moeda,
+# periodo e quintil, mesma execucao e mesma celula, sem trava. Quintil =
+# ATR15 / close na barra t, cortes sobre as barras elegiveis de cada moeda x
+# periodo (stop e alvo sao em ATR: o ATR muda a anatomia da saida e o custo;
+# sem esse casamento o placebo descalibra ate em passeio aleatorio). Os
+# indices sorteados por (variante, moeda, periodo, direcao, quintil) sao os
+# mesmos nas 36 celulas (cada celula usa o prefixo do tamanho dela). Metrica comparada: bps liquidos medios por trade
 # executado. Placebo so no agregado (TODAS / AMBAS / TODAS).
 #
 # Uso (VM): python -m backtest.intraday_grade --store <candles_v9.db>
@@ -86,6 +89,7 @@ SLIP_STOP = 2.0
 PORTAO_LIM, PORTAO_EMA, PORTAO_LOOK, PORTAO_ATR = 0.02, 21, 5, 14
 ALVO, STOP, TEMPO = 0, 1, 2         # anatomia da saida
 NOMES_SAIDA = ("alvo", "stop", "tempo")
+NQ = 5                              # quintis de ATR15 relativo no placebo
 PER_TODOS = 3                       # indice do agregado dos periodos
 NOMES_PER = PERIODOS + ("TODOS",)
 NAN = math.nan
@@ -490,12 +494,47 @@ def prepara_moeda(cols: dict, fx: dict) -> dict:
     hora = (fecha // 3_600_000 % 24).astype(np.int64)
     ses_h = np.array([NOMES_SES.index(sessao(x * 3_600_000))
                       for x in range(24)], np.int8)
+    qatr = quintis_atr(atr, c, elig, per)
     return {"atr": atr, "per": per, "valid": valid, "elig": elig,
             "ses": ses_h[hora], "gate": portao_4h(ts, o, h, l, c),
-            "tbar": (ts // BAR).astype(np.int32),
+            "tbar": (ts // BAR).astype(np.int32), "qatr": qatr,
             "pools": [np.flatnonzero(elig & (per == pi))
                       for pi in range(len(PERIODOS))],
+            "pools_q": [[np.flatnonzero(elig & (per == pi) & (qatr == qi))
+                         for qi in range(NQ)]
+                        for pi in range(len(PERIODOS))],
             "buracos": int((np.diff(ts) != BAR).sum())}
+
+
+def quintis_atr(atr, c, elig, per) -> np.ndarray:
+    """Quintil (0..NQ-1) do ATR15 relativo (ATR15 / close na barra t), com
+    os cortes calculados sobre as barras elegiveis da moeda em cada periodo.
+    -1 fora da amostra."""
+    rel = np.asarray(atr, float) / np.asarray(c, float)
+    q = np.full(len(rel), -1, np.int8)
+    for pi in range(len(PERIODOS)):
+        m = elig & (per == pi)
+        if not m.any():
+            continue
+        cortes = np.quantile(rel[m], np.arange(1, NQ) / NQ)
+        q[m] = np.searchsorted(cortes, rel[m], side="right")
+    return q
+
+
+def sorteia(pools_p: list, cmax_q, rng, sorteios: int) -> list:
+    """Indices de barra do placebo de UM (periodo, direcao): para cada
+    quintil de ATR15, matriz (sorteios, cmax_q[qi]) sorteada com reposicao
+    so do pool daquele quintil (None se nenhum sinal caiu nele). Cada
+    celula usa o prefixo do tamanho dela."""
+    out = []
+    for qi in range(NQ):
+        k = int(cmax_q[qi])
+        pool = pools_p[qi]
+        if not k or not len(pool):
+            out.append(None)
+            continue
+        out.append(pool[rng.integers(0, len(pool), size=(sorteios, k))])
+    return out
 
 
 def mede_familia(cols: dict, pre: dict, variantes, slip: float, rng,
@@ -508,7 +547,7 @@ def mede_familia(cols: dict, pre: dict, variantes, slip: float, rng,
                                         "volume"))
     n = len(c)
     atr, per, ses, elig = pre["atr"], pre["per"], pre["ses"], pre["elig"]
-    tbar, pools = pre["tbar"], pre["pools"]
+    tbar, pools_q, qatr = pre["tbar"], pre["pools_q"], pre["qatr"]
     tab = {d: tabela_lado(o, h, l, c, atr, pre["valid"], d, slip)
            for d in (1, -1)}
     sig = gera_sinais(cols["ts"], o, h, l, c, v, atr, pre["gate"], variantes)
@@ -521,7 +560,8 @@ def mede_familia(cols: dict, pre: dict, variantes, slip: float, rng,
         D = s[S]
         info[vn] = (len(S), int((bruto & ~elig).sum()))
         lc_all = D > 0
-        cont = np.zeros((NC, len(PERIODOS), 2), np.int64)   # dir 0 = compra
+        # sinais aceitos por celula x periodo x direcao (0 = compra) x quintil
+        cont = np.zeros((NC, len(PERIODOS), 2, NQ), np.int64)
         for ci in range(NC):
             fim_c = idx + np.where(tab[1][0], tab[1][2][ci], 1)
             fim_v = idx + np.where(tab[-1][0], tab[-1][2][ci], 1)
@@ -540,30 +580,27 @@ def mede_familia(cols: dict, pre: dict, variantes, slip: float, rng,
                 "tipo": np.where(exa, np.where(lc, tab[1][3][ci][t],
                                                tab[-1][3][ci][t]), -1
                                  ).astype(np.int8)})
-            pt = per[t]
-            for pi in range(len(PERIODOS)):
-                mp = pt == pi
-                cont[ci, pi, 0] = int((mp & lc).sum())
-                cont[ci, pi, 1] = int((mp & ~lc).sum())
-        # placebo: mesmos sinais aceitos por (periodo, direcao), barras
-        # sorteadas da mesma moeda e periodo, mesma celula, sem trava
+            np.add.at(cont[ci], (per[t], np.where(lc, 0, 1), qatr[t]), 1)
+        # placebo: mesmos sinais aceitos por (periodo, direcao, quintil de
+        # ATR15), barras sorteadas da mesma moeda, periodo e quintil, mesma
+        # celula, sem trava
         for pi in range(len(PERIODOS)):
-            pool = pools[pi]
             for di, dd in ((0, 1), (1, -1)):
-                cmax = int(cont[:, pi, di].max())
-                if not cmax or not len(pool):
-                    continue
-                R = pool[rng.integers(0, len(pool), size=(sorteios, cmax))]
+                Rq = sorteia(pools_q[pi], cont[:, pi, di].max(0), rng,
+                             sorteios)
                 netd = tab[dd][1]
-                for ci in range(NC):
-                    k = int(cont[ci, pi, di])
-                    if not k:
+                for qi, R in enumerate(Rq):
+                    if R is None:
                         continue
-                    vals = netd[ci][R[:, :k]]
-                    ok = ~np.isnan(vals)
-                    PS[vn][ci, pi] += np.where(ok, vals, 0).sum(1)
-                    PC[vn][ci, pi] += ok.sum(1)
-                del R
+                    for ci in range(NC):
+                        k = int(cont[ci, pi, di, qi])
+                        if not k:
+                            continue
+                        vals = netd[ci][R[:, :k]]
+                        ok = ~np.isnan(vals)
+                        PS[vn][ci, pi] += np.where(ok, vals, 0).sum(1)
+                        PC[vn][ci, pi] += ok.sum(1)
+                del Rq
     return info
 
 
@@ -862,7 +899,8 @@ def main(argv=None) -> int:
     log("caveat: so sandbox, sem veredito. Execucao a limite simulada por OHLC "
         "(low < preco na compra, high > preco na venda, estrito; fila e livro "
         "desconhecidos: a taxa real de execucao e <= a medida); stop no pior "
-        "caso na barra da execucao; sem funding. Placebo sem trava de "
+        "caso na barra da execucao; sem funding. Placebo casa moeda, periodo, "
+        "direcao e quintil de ATR15 relativo, e NAO casa sessao; sem trava de "
         "sobreposicao, sorteio com reposicao, indices comuns as 36 celulas. "
         "Indicadores atravessam buracos do store sem reiniciar. "
         f"{len(variantes)} variantes x {NC} celulas = {len(variantes) * NC} "
