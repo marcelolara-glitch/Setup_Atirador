@@ -1576,6 +1576,27 @@ Pergunta da frente: um setup de reversão à média que só opera em mercado "se
   - `CLAUDE.md` reescrito (#182, merge `c607294`): v10 + sandbox, papéis, git e VM. Sai a descrição do scanner v9.
 - Pine de bancada do KIS final (`padroes/kis_final_bancada.pine`, v1, NÃO compilado): espelho da ficha `kis_3489_final_4h` para acompanhar o forward no TradingView. Diferenças conhecidas para a VM estão no cabeçalho do arquivo; a VM vale.
   
+## 2026-12-15/16 — FRENTE INTRADAY (15m) ABERTA; FASE 0 LIDA (decisões do Marcelo)
+ 
+Dono dos números: `research/scratch.md` (sandbox), linha de 16/12, e os arquivos `logs/espaco_custo_20261216_180048.*` na VM. Aqui só o que decidiu o caminho.
+- 15/12 — Marcelo abre uma frente de scalp/daytrade: trades curtos, pouca exposição, saída rápida, para conviver com o KIS 4h em mercado lateral. Decisões:
+  - Entrada sempre por ordem limite. O stop sai a mercado (stop-limit pode não executar na barra que importa).
+  - Destino de um candidato: forward automático em paper no v10, como o KIS; promoção avaliada depois do forward.
+  - O forward do `kis_3489_final_4h` segue intocado.
+  - 15m. O 5m sai da frente (16/12): se o 15m não tiver espaço, o 5m tem menos; se tiver, segue o 15m.
+- 16/12 — backfill de 15m de BTC, ETH, SOL, XRP e DOGE desde 20/05/2024 (90.241 velas por moeda, 0 falhas, 0 buracos).
+- 16/12 — `espaco_custo` (sandbox `902239b`): espaço contra custo e ordem limite sem sinal, por moeda, período, sessão e direção.
+  - O custo a limite (4 bps na ida e volta, conta regular da OKX) não impede o 15m: o movimento típico de 1h é 7 a 9 vezes isso; com saída no stop a mercado, ~3 vezes. BTC é o mais apertado.
+  - Ordem limite no close: executa ~97% e custa ~1 bps de seleção adversa, contra 3 bps de taxa economizados. Mais longe do close não rende nada e executa menos.
+  - Comprar o recuo sem sinal não reverte (como na frente lateral). O retorno depois da entrada é o drift do período, por direção.
+  - A coluna `sel_adversa_liquida` do CSV é artefato do briefing (compara com o mercado condicionado à execução). Não ler.
+  - Não mede o custo que importa com sinal: as ordens não executadas tendem a ser as que andariam a favor.
+- 16/12 — Decisões do Marcelo: tokens ETH, SOL, XRP e DOGE (BTC fora por espaço); rodada intensiva de setups na Fase 2. Briefing `intraday_grade` (v2): 26 variantes em 8 famílias (pullback a favor do 4h, rompimento da faixa de abertura da Europa e dos EUA, Donchian, squeeze de Bollinger, VWAP do dia, fade de pavio, RSI extremo e cruzamento EMA 12/26 — as duas últimas a pedido do Marcelo), grade comum de 36 saídas, placebo casado por moeda, período e direção. 936 células: o melhor de 936 é ruído até prova em contrário; a leitura é por platô e contra o placebo.
+- Convivência com o KIS, conferida no código do v10:
+  - Em paper, os números não se misturam: guarda, carteira e relatório são por `setup_id` e `config_hash`.
+  - Ligar um setup de 15m exige, antes: filtro por tempo gráfico no runner e linha de cron própria (hoje um cron roda todos os `ATIVOS` a cada 4h); minutos que não colidam com o :16 do KIS (mesmo banco SQLite, 956 MiB); Telegram do intraday só com eventos e quadro diário.
+  - Em conta real (camada 5), os dois setups na mesma conta se anulam no mesmo símbolo. Uma subconta por setup.
+  
 ## PENDENTES (pré-registrados)
 - Margem do forward, isolada × cruzada: decisão do Marcelo (scratch 04/12). O claude.ai recomenda manter a isolada a 5x: o ganho da cruzada é pequeno e frágil, e o custo dela (perda maior por trade, cascata dentro da barra) aparece quando o mercado quebra.
 - Teste a fazer: mão pelo risco do stop (risco fixo em USD por trade, comparado no mesmo rebaixamento máximo). Ressalva do Marcelo: a mão muda a cada trade, o que tira do padrão do setup e complica a leitura de performance.
@@ -1599,3 +1620,7 @@ Pergunta da frente: um setup de reversão à média que só opera em mercado "se
 - Higiene de logs v8 (8.665 logs antigos na pasta de produção, vistos em 02/12).
 - `kis_grade` nomeia os arquivos por minuto: duas rodadas no mesmo minuto se sobrescrevem em silêncio. (Os instrumentos de 29 e 30/11 e o de 04/12 já usam segundos.)
 - `kis_grade`, carteira sem teto: os "dias abaixo do pico" de um período passam da duração dele (1D H1: 504 dias em um período de 1 ano), porque a carteira segue até o último trade fechar. Conferir antes de usar esse número como medida.
+- Frente intraday: rodar o `intraday_grade` quando o Code entregar; ler por família, platô, período, direção e placebo.
+- Frente intraday, antes de um candidato ir ao forward: filtro por tempo gráfico no runner, cron próprio fora do minuto do KIS, Telegram só com eventos e quadro diário, e a regra de execução a limite como função única do sandbox e do v10.
+- Frente intraday, camada 5: subconta da OKX por setup.
+- Dois ATR no projeto: `excursion._wilder_atr` (média simples dos 14 TR, usada pelo KIS e pelo motor antigo) e `espaco_custo.wilder_atr` (Wilder verdadeiro, usado pela frente intraday). O KIS foi medido com o primeiro e fica com ele; um setup novo usa um só, dito no briefing.
