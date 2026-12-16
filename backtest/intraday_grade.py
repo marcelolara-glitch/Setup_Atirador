@@ -43,6 +43,12 @@
 # mesmos nas 36 celulas (cada celula usa o prefixo do tamanho dela). Metrica comparada: bps liquidos medios por trade
 # executado. Placebo so no agregado (TODAS / AMBAS / TODAS).
 #
+# FASE 2b (briefing de 16/12/2026): familia `hora` = controle do ORB dos EUA
+# (sinal no fechamento da ultima barra da faixa, na direcao do portao 4h, sem
+# olhar preco) e `--tempos` (default 4 16 32; a grade e STOPS x ALVOS x
+# TEMPOS e a amostra exige t+1..t+1+max(T) contiguas, entao mudar os tempos
+# muda a amostra). O `--dump` traz variante, mes, execucao e bps bruto.
+#
 # Uso (VM): python -m backtest.intraday_grade --store <candles_v9.db>
 from __future__ import annotations
 
@@ -81,7 +87,8 @@ ALVOS = (1.0, 2.0, 3.0, None)       # x ATR15; None = sem alvo
 TEMPOS = (4, 16, 32)                # barras depois da execucao
 CELULAS = tuple((s, a, T) for s in STOPS for a in ALVOS for T in TEMPOS)
 NC = len(CELULAS)                   # 36
-JMAX = 1 + max(TEMPOS)              # barras a frente exigidas (t+1..t+33)
+JMAX = 1 + max(TEMPOS)              # barras a frente exigidas (t+1..t+1+T)
+T_MAX = 125                         # jx e int8: 1 + T <= 126
 WARMUP = 200                        # barras 15m desde o inicio da serie
 SORTEIOS = 200
 SEMENTE = 20261216
@@ -93,6 +100,20 @@ NQ = 5                              # quintis de ATR15 relativo no placebo
 PER_TODOS = 3                       # indice do agregado dos periodos
 NOMES_PER = PERIODOS + ("TODOS",)
 NAN = math.nan
+
+
+def configura_tempos(tempos) -> None:
+    """--tempos: refaz TEMPOS, CELULAS, NC e JMAX (globais do modulo). JMAX
+    muda a amostra: t elegivel exige t+1..t+1+max(T) contiguas."""
+    global TEMPOS, CELULAS, NC, JMAX
+    ts_ = tuple(sorted(set(int(x) for x in tempos)))
+    if not ts_ or ts_[0] < 1 or ts_[-1] > T_MAX:
+        raise SystemExit(f"[intraday_grade] --tempos {tempos}: inteiros em "
+                         f"1..{T_MAX}")
+    TEMPOS = ts_
+    CELULAS = tuple((s, a, T) for s in STOPS for a in ALVOS for T in TEMPOS)
+    NC = len(CELULAS)
+    JMAX = 1 + max(TEMPOS)
 
 
 def nome_celula(cel) -> str:
@@ -275,6 +296,26 @@ def sinais_orb(ts, h, l, c, gate, ini_ms: int, N: int, filtro: bool,
     return out
 
 
+def sinais_hora(ts, gate, ini_ms: int, N: int) -> np.ndarray:
+    """Controle do ORB: no fechamento da ultima barra da faixa de N barras a
+    partir de ini_ms (mesma faixa e mesma exigencia de contiguidade do
+    `sinais_orb`), sinal na direcao do portao 4h daquela barra; portao
+    neutro = sem sinal. Um por dia, sem olhar preco."""
+    ts = np.asarray(ts, np.int64)
+    out = np.zeros(len(ts), np.int8)
+    if not len(ts):
+        return out
+    for d in range(int(ts[0] // DIA_MS), int(ts[-1] // DIA_MS) + 1):
+        st = d * DIA_MS + ini_ms
+        i0 = int(np.searchsorted(ts, st))
+        if i0 + N > len(ts) or ts[i0 + N - 1] - st != (N - 1) * BAR \
+                or ts[i0] != st:
+            continue
+        j = i0 + N - 1
+        out[j] = gate[j]
+    return out
+
+
 def _sinal(longo, curto) -> np.ndarray:
     return np.where(longo, 1, np.where(curto, -1, 0)).astype(np.int8)
 
@@ -294,6 +335,7 @@ FAMILIAS = {
     "pavio": ("pavio2", "pavio3"),
     "rsi_extremo": ("rsi_extremo30", "rsi_extremo20"),
     "mm_cruza": ("mm_cruza", "mm_cruza_f4h"),
+    "hora": ("hora_eua_n2_f4h", "hora_eua_n4_f4h"),     # controle do orb
 }
 ALIAS = {f"f{i}": k for i, k in enumerate(FAMILIAS, 1)}
 ORB_INI = {"eu": 7 * 3_600_000, "eua": 13 * 3_600_000 + 30 * 60_000}
@@ -394,6 +436,9 @@ def gera_sinais(ts, o, h, l, c, v, atr, gate, variantes) -> dict:
                 nm = f"orb_{se}_n{N}{f}"
                 if nm in pede:
                     out[nm] = sinais_orb(ts, h, l, c, gate, ini, N, bool(f))
+            nm = f"hora_{se}_n{N}_f4h"
+            if nm in pede:
+                out[nm] = sinais_hora(ts, gate, ini, N)
     return {k: out[k] for k in variantes}
 
 
@@ -611,7 +656,7 @@ def _variantes(fams) -> list:
         k = ALIAS.get(f.lower(), f.lower())
         if k not in FAMILIAS:
             raise SystemExit(f"[intraday_grade] familia '{f}' desconhecida: "
-                             f"{' '.join(FAMILIAS)} (ou f1..f8)")
+                             f"{' '.join(FAMILIAS)} (ou f1..f{len(FAMILIAS)})")
         out.extend(x for x in FAMILIAS[k] if x not in out)
     return out
 
@@ -624,10 +669,7 @@ def _dump_alvo(txt: str):
     except ValueError:
         raise argparse.ArgumentTypeError(
             f"--dump '{txt}': VARIANTE:stop:alvo:T (alvo 'sem' = sem alvo)")
-    if cel not in CELULAS:
-        raise argparse.ArgumentTypeError(f"--dump '{txt}': celula fora da "
-                                         "grade")
-    return vn, CELULAS.index(cel)
+    return vn, cel
 
 
 def parser() -> argparse.ArgumentParser:
@@ -638,7 +680,11 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--end", default=None,
                     help="exclusivo, UTC; default = ultima vela do store")
     ap.add_argument("--familias", nargs="+", default=list(FAMILIAS),
-                    help=f"{' '.join(FAMILIAS)} (ou f1..f8); default todas")
+                    help=f"{' '.join(FAMILIAS)} (ou f1..f{len(FAMILIAS)}); "
+                         "default todas")
+    ap.add_argument("--tempos", nargs="+", type=int, default=list(TEMPOS),
+                    help="barras depois da execucao (saida por tempo); "
+                         "default %(default)s")
     ap.add_argument("--sorteios", type=int, default=SORTEIOS)
     ap.add_argument("--slip-stop", type=float, default=SLIP_STOP,
                     help="bps de slippage do stop a mercado; default "
@@ -679,23 +725,43 @@ def _recortes(ok: list) -> list:
     return out
 
 
-def grava_dump(path: Path, R: dict, ok: list) -> int:
+def custo_saida(tipo: int, slip: float) -> float:
+    """Custo total do trade (bps) pelo motivo da saida; o mesmo de
+    `tabela_lado`: entrada MAKER + (alvo MAKER | stop TAKER + slip | tempo
+    TAKER)."""
+    return MAKER_BPS + (MAKER_BPS if tipo == ALVO else
+                        TAKER_BPS + slip if tipo == STOP else TAKER_BPS)
+
+
+def grava_dump(path: Path, R: dict, ok: list, vn: str = "",
+               slip: float = SLIP_STOP) -> int:
+    """Um sinal aceito por linha. Horarios em UTC: sinal = fechamento da
+    barra t; execucao = abertura da barra t+1 (a ordem limite so vale nela;
+    o instante exato dentro da barra e desconhecido); saida = fechamento da
+    barra de saida. bruto = liquido + custo da saida."""
     ordem = np.argsort(R["tbar"], kind="stable")
     with path.open("w", newline="") as fo:
         wt = csv.writer(fo)
-        wt.writerow(["moeda", "sinal_fecha_utc", "direcao", "periodo",
-                     "sessao_entrada", "executou", "saida",
-                     "saida_fecha_utc", "barras_apos_sinal", "liq_bps"])
+        wt.writerow(["variante", "moeda", "sinal_fecha_utc", "mes",
+                     "direcao", "periodo", "sessao_entrada", "executou",
+                     "exec_barra_abre_utc", "saida", "saida_fecha_utc",
+                     "barras_apos_sinal", "bruto_bps", "liq_bps"])
         for k in ordem:
             ex = bool(R["ex"][k])
+            t = int(R["tbar"][k])
+            sinal = _iso(int((t + 1) * BAR))
+            net = float(R["net"][k])
             wt.writerow([
-                ok[R["moeda"][k]], _iso(int((int(R["tbar"][k]) + 1) * BAR)),
+                vn, ok[R["moeda"][k]], sinal, sinal[:7],
                 "compra" if R["dir"][k] > 0 else "venda",
                 PERIODOS[R["per"][k]], NOMES_SES[R["ses"][k]], int(ex),
+                sinal if ex else "",
                 NOMES_SAIDA[R["tipo"][k]] if ex else "",
                 _iso(int((int(R["fim_bar"][k]) + 1) * BAR)) if ex else "",
                 int(R["jx"][k]) if ex else "",
-                f"{R['net'][k]:.4f}" if ex else ""])
+                f"{net + custo_saida(int(R['tipo'][k]), slip):.4f}"
+                if ex else "",
+                f"{net:.4f}" if ex else ""])
     return len(ordem)
 
 
@@ -706,11 +772,18 @@ def main(argv=None) -> int:
         raise SystemExit("[intraday_grade] --sorteios exige > 0")
     if not Path(args.store).is_file():
         raise SystemExit(f"[intraday_grade] store inexistente: {args.store}")
+    configura_tempos(args.tempos)
     variantes = _variantes(args.familias)
-    for vn, _ in args.dump:
+    dump_ci = []
+    for vn, cel in args.dump:
         if vn not in variantes:
             raise SystemExit(f"[intraday_grade] --dump: variante '{vn}' fora "
                              "das familias pedidas")
+        if cel not in CELULAS:
+            raise SystemExit(f"[intraday_grade] --dump: celula "
+                             f"{nome_celula(cel)} fora da grade (--tempos "
+                             f"{' '.join(map(str, TEMPOS))})")
+        dump_ci.append((vn, CELULAS.index(cel)))
     if not args.sem_guarda_relogio:
         _guarda_relogio()
     syms = list(args.symbols)
@@ -799,10 +872,10 @@ def main(argv=None) -> int:
             n_csv[0] += 1
 
     recortes = _recortes(ok)
-    dumps = dict(((vn, ci), None) for vn, ci in args.dump)
+    dumps = dict(((vn, ci), None) for vn, ci in dump_ci)
     positivas = {}
     ordem_log = ("TODOS",) + PERIODOS
-    log("\n===== GRADE: por variante, 36 celulas (liq = bps liquidos medios "
+    log(f"\n===== GRADE: por variante, {NC} celulas (liq = bps liquidos medios "
         "por trade executado; pct = percentil da variante no placebo casado; "
         "sinais = aceitos pela trava) =====")
     log("  stop:alvo:T | sinais exec taxa | liq TODOS H1 H2 NOVO | pct "
@@ -880,7 +953,8 @@ def main(argv=None) -> int:
                     tag = f"{vn}_{s_:g}_{'sem' if a_ is None else f'{a_:g}'}" \
                           f"_{T_}"
                     pd_ = logs / f"intraday_grade_trades_{tag}_{stamp}.csv"
-                    dumps[(vn, ci)] = (pd_, grava_dump(pd_, R, ok))
+                    dumps[(vn, ci)] = (pd_, grava_dump(pd_, R, ok, vn,
+                                                       args.slip_stop))
                 del R
             positivas[vn] = npos
         del PS, PC, REC
@@ -901,7 +975,7 @@ def main(argv=None) -> int:
         "desconhecidos: a taxa real de execucao e <= a medida); stop no pior "
         "caso na barra da execucao; sem funding. Placebo casa moeda, periodo, "
         "direcao e quintil de ATR15 relativo, e NAO casa sessao; sem trava de "
-        "sobreposicao, sorteio com reposicao, indices comuns as 36 celulas. "
+        f"sobreposicao, sorteio com reposicao, indices comuns as {NC} celulas. "
         "Indicadores atravessam buracos do store sem reiniciar. "
         f"{len(variantes)} variantes x {NC} celulas = {len(variantes) * NC} "
         f"celulas: o melhor de {len(variantes) * NC} e ruido ate prova em "

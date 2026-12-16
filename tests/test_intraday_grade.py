@@ -25,6 +25,18 @@
 # - `pool = pools_p[qi]` -> `pool = np.concatenate(pools_p)` em sorteia
 #   (placebo volta a sortear sem quintil de ATR15): test_placebo_sorteia_so_
 #   do_quintil_de_atr_do_sinal.
+# Fase 2b (familia `hora`, --tempos, dump):
+# - `j = i0 + N - 1` -> `i0 + N` (barra deslocada) ou `i0 + N - 2` em
+#   sinais_hora: test_hora_sinal_na_ultima_barra_da_faixa_na_direcao_do_portao.
+# - `out[j] = gate[j]` -> `-gate[j]` (direcao invertida): idem.
+# - `out[j] = gate[j]` -> `gate[j] or 1` (portao neutro vira compra): idem
+#   (caso neutro).
+# - `out[j] = gate[j]` -> `gate[j - 1]` (portao de outra barra): idem (caso
+#   em que o portao muda na ultima barra da faixa).
+# - `CELULAS = ... for T in TEMPOS` em configura_tempos trocado pelo TEMPOS
+#   antigo, ou `JMAX = 1 + max(TEMPOS)` removido: test_tempos_refaz_a_grade.
+# - `net + custo_saida(...)` -> `net` em grava_dump: test_dump_traz_bruto_
+#   execucao_e_mes.
 import math
 
 import numpy as np
@@ -261,8 +273,8 @@ def test_metricas_basicas():
     assert m["pct_dias_positivos"] == pytest.approx(0.5)
 
 
-def test_grade_tem_26_variantes_e_36_celulas():
-    assert len(ig._variantes(list(ig.FAMILIAS))) == 26
+def test_grade_tem_28_variantes_e_36_celulas():
+    assert len(ig._variantes(list(ig.FAMILIAS))) == 28
     assert ig.NC == 36
 
 
@@ -293,3 +305,100 @@ def test_placebo_sorteia_so_do_quintil_de_atr_do_sinal():
     assert (q[Rq[4]] == 4).all()
     rel = pre["atr"] / c
     assert rel[Rq[4]].min() >= rel[pools[3]].max()
+
+
+# ---- Fase 2b: familia hora (controle do ORB) ---------------------------------
+def _dia_eua(gate_val, n=24 * 4 * 2):
+    """Dois dias de barras 15m desde 00:00 UTC; portao constante."""
+    ts = T0 + np.arange(n, dtype=np.int64) * BAR
+    return ts, np.full(n, gate_val, np.int8)
+
+
+@pytest.mark.parametrize("N,hh,mm", [(2, 13, 45), (4, 14, 15)])
+def test_hora_sinal_na_ultima_barra_da_faixa_na_direcao_do_portao(N, hh, mm):
+    ini = ig.ORB_INI["eua"]
+    for g in (1, -1):
+        ts, gate = _dia_eua(g)
+        s = ig.sinais_hora(ts, gate, ini, N)
+        idx = np.flatnonzero(s)
+        assert len(idx) == 2                            # um por dia
+        for i in idx:
+            assert ts[i] % ig.DIA_MS == (hh * 60 + mm) * 60_000
+            assert s[i] == g
+    # portao neutro: nada
+    ts, gate = _dia_eua(0)
+    assert not ig.sinais_hora(ts, gate, ini, N).any()
+    # o portao que vale e o da propria barra do sinal
+    ts, gate = _dia_eua(0)
+    j = int(np.flatnonzero(ts % ig.DIA_MS == (hh * 60 + mm) * 60_000)[0])
+    gate[j] = -1
+    s = ig.sinais_hora(ts, gate, ini, N)
+    assert s[j] == -1 and np.count_nonzero(s) == 1
+    # faixa com buraco: o dia nao conta
+    ts, gate = _dia_eua(1)
+    k = int(np.flatnonzero(ts % ig.DIA_MS == ini)[0])
+    ts2, g2 = np.delete(ts, k + 1), np.delete(gate, k + 1)
+    assert np.count_nonzero(ig.sinais_hora(ts2, g2, ini, N)) == 1
+
+
+def test_hora_e_familia_via_gera_sinais():
+    ts, gate = _dia_eua(-1)
+    n = len(ts)
+    p = np.full(n, 100.0)
+    out = ig.gera_sinais(ts, p, p + 1, p - 1, p, np.ones(n), np.ones(n),
+                         gate, list(ig.FAMILIAS["hora"]))
+    for N, nm in ((2, "hora_eua_n2_f4h"), (4, "hora_eua_n4_f4h")):
+        ref = ig.sinais_hora(ts, gate, ig.ORB_INI["eua"], N)
+        assert (out[nm] == ref).all() and ref.any()
+
+
+@pytest.fixture
+def tempos_restaurados():
+    yield
+    ig.configura_tempos((4, 16, 32))
+
+
+def test_tempos_refaz_a_grade(tempos_restaurados):
+    ig.configura_tempos([96, 32, 64])
+    assert ig.TEMPOS == (32, 64, 96)
+    assert ig.NC == 36 and ig.JMAX == 97
+    assert {T for _, _, T in ig.CELULAS} == {32, 64, 96}
+    # tabela usa os tempos novos: saida por tempo em t + 1 + T
+    n = ig.JMAX + 3
+    o, h, l, c = _plano(n)
+    l[1] = 99.5
+    c[1 + 96] = 101.0
+    ci = ig.CELULAS.index((1.0, None, 96))
+    _, net, jx, tipo = _tab(o, h, l, c, 1)
+    assert tipo[ci, 0] == ig.TEMPO and jx[ci, 0] == 97
+    assert net[ci, 0] == pytest.approx(100 - ig.MAKER_BPS - ig.TAKER_BPS)
+    with pytest.raises(SystemExit):
+        ig.configura_tempos([200])
+    with pytest.raises(SystemExit):
+        ig.configura_tempos([0])
+
+
+def test_dump_traz_bruto_execucao_e_mes(tmp_path):
+    t = int(T0 // BAR) + 13 * 4 + 3                    # barra das 13:45
+    R = {"moeda": np.array([0, 0], np.int8),
+         "tbar": np.array([t, t + 96], np.int32),
+         "dir": np.array([1, -1], np.int8), "per": np.array([0, 0], np.int8),
+         "ses": np.array([0, 0], np.int8), "ex": np.array([True, False]),
+         "net": np.array([10.0, np.nan], np.float32),
+         "jx": np.array([33, 1], np.int8),
+         "tipo": np.array([ig.STOP, -1], np.int8)}
+    R["fim_bar"] = R["tbar"].astype(np.int64) + R["jx"]
+    p = tmp_path / "d.csv"
+    assert ig.grava_dump(p, R, ["ETHUSDT"], "hora_eua_n2_f4h", 2.0) == 2
+    import csv
+    rows = list(csv.DictReader(p.open()))
+    r = rows[0]
+    assert r["variante"] == "hora_eua_n2_f4h" and r["moeda"] == "ETHUSDT"
+    assert r["sinal_fecha_utc"] == "2025-01-01 14:00"
+    assert r["exec_barra_abre_utc"] == "2025-01-01 14:00"
+    assert r["saida_fecha_utc"] == "2025-01-01 22:15"
+    assert r["mes"] == "2025-01" and r["saida"] == "stop"
+    assert float(r["liq_bps"]) == pytest.approx(10.0)
+    assert float(r["bruto_bps"]) == pytest.approx(
+        10.0 + ig.MAKER_BPS + ig.TAKER_BPS + 2.0)
+    assert rows[1]["executou"] == "0" and rows[1]["bruto_bps"] == ""
